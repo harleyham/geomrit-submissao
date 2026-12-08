@@ -259,13 +259,18 @@ function safeAfterLoginPath(value) {
   const path = String(value || '');
   if (!path || path.includes('//') || path.includes('\u0000') || path.length > 200) return null;
   if (path.startsWith('/presenca/')) return path;
-  // Retorno pós-login para o formulário de inscrição em evento.
-  if (/^\/evento\/\d+\/inscricao$/.test(path)) return path;
+  // Retorno pós-login para o formulário de inscrição em evento e para os
+  // certificados do evento (link do e-mail de certificado emitido).
+  if (/^\/evento\/\d+\/(inscricao|certificates)$/.test(path)) return path;
+  // Link legado do e-mail de certificado (/author/certificates, stub que
+  // redireciona ao evento mais recente com certificado emitido).
+  if (path === '/author/certificates') return path;
   return null;
 }
 
-// Lê e limpa o destino pós-login (presença ou inscrição em evento), para ser
-// consumido uma única vez depois do login/onboarding.
+// Lê e limpa o destino pós-login (presença, inscrição, certificados do evento
+// ou link legado de certificados), para ser consumido uma única vez depois do
+// login/onboarding.
 function consumeAfterLoginPath(req) {
   const path = safeAfterLoginPath(req.session && req.session.afterLoginPath);
   if (path && req.session) delete req.session.afterLoginPath;

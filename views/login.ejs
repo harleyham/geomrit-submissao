@@ -53,11 +53,13 @@
     <% } %>
 
     <% if (typeof next !== 'undefined' && next) { %>
-      <% const nextEventMatch = String(next).match(/^\/evento\/(\d+)\/inscricao$/); %>
+      <% const nextStr = String(next); %>
+      <% const nextEventMatch = nextStr.match(/^\/evento\/(\d+)\/(inscricao|certificates)$/); %>
+      <% const nextIsCertificates = nextStr === '/author/certificates' || (nextEventMatch && nextEventMatch[2] === 'certificates'); %>
       <div class="notice">
-        Entre para concluir sua inscrição no evento.
+        <% if (nextIsCertificates) { %>Entre para acessar seus certificados do evento.<% } else { %>Entre para concluir sua inscrição no evento.<% } %>
         <% if (nextEventMatch) { %><a href="/evento/<%= nextEventMatch[1] %>">Voltar ao evento</a>.<% } %>
-        Se ainda não tem conta, volte à página do evento e use "Inscrever-se" para criar a conta e se inscrever.
+        <% if (!nextIsCertificates) { %> Se ainda não tem conta, volte à página do evento e use "Inscrever-se" para criar a conta e se inscrever.<% } %>
       </div>
     <% } %>
 

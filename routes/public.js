@@ -625,7 +625,11 @@ function requireUserSession(req, res, next) {
 
 function requireNonAdminAuthorAccess(req, res, next) {
   if (!req.session || !req.session.userId) {
-    return res.redirect('/login');
+    // Preserva o destino pós-login (?next=); o GET /login valida o caminho
+    // contra a whitelist de safeAfterLoginPath (rotas fora dela são ignoradas).
+    const raw = String(req.originalUrl || '').split('?')[0];
+    const safe = raw && !raw.includes('//') && !raw.includes('\u0000') && raw.length <= 200;
+    return res.redirect(safe ? `/login?next=${encodeURIComponent(raw)}` : '/login');
   }
   // Prévia "como participante" (session.previewUserId) é permitida: a sessão
   // já está agindo em nome do participante visualizado.
@@ -2995,6 +2999,20 @@ router.get('/author', requireNonAdminAuthorAccess, (req, res) => {
 });
 
 router.get('/author/certificates', requireNonAdminAuthorAccess, (req, res) => {
+  // Stub legado (e-mails antigos de certificado emitido linkavam para cá):
+  // redireciona ao evento mais recente com certificado emitido do usuário,
+  // mesmo matching da rota por evento (user_id ou e-mail da inscrição);
+  // sem certificado emitido em evento publicado/encerrado, cai em /author.
+  const latest = db.prepare(`
+    SELECT ce.event_id
+    FROM certificate_emissions ce
+    JOIN events e ON e.id = ce.event_id AND e.status IN ('published', 'encerrado')
+    WHERE ce.status = 'issued'
+      AND (ce.user_id = ? OR EXISTS (SELECT 1 FROM event_registrations er WHERE er.id = ce.registration_id AND (er.user_id = ? OR LOWER(TRIM(er.email)) = LOWER(TRIM(?)))))
+    ORDER BY ce.issued_at DESC
+    LIMIT 1
+  `).get(req.session.userId, req.session.userId, req.session.userEmail || '');
+  if (latest && latest.event_id) return res.redirect(`/evento/${latest.event_id}/certificates`);
   return res.redirect('/author');
 });
 

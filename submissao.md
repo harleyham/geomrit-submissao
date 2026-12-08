@@ -713,7 +713,7 @@ Alocação de sala por data e horário: `room_id`, e exatamente um vínculo entr
 - Contas com perfil de revisor podem acessar `/author` e `/submeter/:eventId`, mantendo também o fluxo de revisão.
 - Contas com múltiplos perfis mantêm redirecionamento prioritário para `/admin/dashboard`, mas a interface expõe links para `/reviewer` e `/author`.
 - O botão `Sair`, em destaque vermelho, deve estar disponível nas páginas do usuário autenticado para encerramento imediato da sessão.
-- `safeAfterLoginPath` preserva `/presenca/...` e `/evento/<id>/inscricao`; o destino é consumido uma única vez após o login e também depois de trocar a senha/completar o perfil. A página de login exibe aviso contextual quando há `next` de inscrição.
+- `safeAfterLoginPath` preserva `/presenca/...`, `/evento/<id>/inscricao`, `/evento/<id>/certificates` e o link legado `/author/certificates`; o destino é consumido uma única vez após o login e também depois de trocar a senha/completar o perfil. A página de login exibe aviso contextual quando há `next` (inscrição ou certificados). O middleware `requireNonAdminAuthorAccess` passa o caminho atual como `?next=` ao redirecionar para o login (validado pela whitelist; rotas fora dela são ignoradas).
 
 ### E-mails
 
@@ -730,6 +730,7 @@ Alocação de sala por data e horário: `room_id`, e exatamente um vínculo entr
 - A inscrição pública gera mensagem de confirmação imediata no modo automático ou de recebimento para análise no modo sujeito à análise. A decisão administrativa gera mensagem de aprovação, aprovação parcial (com as atividades aprovadas) ou recusa.
 - Alterações administrativas nas atividades de uma inscrição geram mensagem ao participante somente quando a seleção efetivamente muda.
 - As mensagens transacionais constroem seus links com `APP_BASE_URL` (ex.: área do participante em `APP_BASE_URL/author` no e-mail de resultado de inscrição, de atividades atualizadas e de decisão de pedido de atividade; login com `?switch=1` no e-mail de conta aprovada).
+- O e-mail de certificado emitido/reemitido (`certificate_issued`/`certificate_reissued`, template `certificate-issued`) traz o botão **"Acessar meus certificados"** apontando para `/evento/<id>/certificates` do evento do certificado (payload `certificatesUrl`). Sem sessão, o acesso passa pelo login com `?next=` preservado e o usuário cai direto na página de certificados do evento após autenticar (incluindo após troca de senha/completar perfil). Links legados para `/author/certificates` (e-mails anteriores) são redirecionados pelo stub da rota ao evento mais recente com certificado emitido do usuário.
 - A fila persiste estados `queued`, `sending`, `sent`, `failed`, `cancelled` e `suppressed`; falha SMTP não desfaz a operação principal.
 
 ## Fluxos Principais
@@ -785,7 +786,7 @@ Alocação de sala por data e horário: `room_id`, e exatamente um vínculo entr
 | `/submeter/:eventId` | Formulário de submissão |
 | `/author` | Página do participante |
 | `/author/profile` | Perfil do participante: dados cadastrais, formação acadêmica e troca de senha |
-| `/author/certificates` | Consulta e download autenticado de certificados emitidos |
+| `/author/certificates` | Stub legado (e-mails antigos de certificado): redireciona ao `/evento/<id>/certificates` do evento mais recente com certificado emitido do usuário (fallback `/author`) |
 | `/evento/:id/atividades` | Lista **somente as atividades em que o participante está inscrito**, com avaliações (e remoção quando ainda sem presença); em eventos sujeitos à análise, somente para leitura; inclui a seção "Atividades de meu interesse" (o que foi marcado na página do evento) |
 | `/evento/:id/qr-presenca` | Crachá do participante: QR Code pessoal de presença (código estável por evento), exibível na tela (exige login e inscrição ou papel no evento) |
 | `/evento/:id/qr-presenca/print` | Crachá do participante em **PDF** pronto para impressão (mesmos guards da página) — padrão das demais rotas de impressão do sistema |

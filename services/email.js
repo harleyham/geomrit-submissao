@@ -579,7 +579,7 @@ function queueCertificateIssued(event, emissionId) {
     identity, dedupeKey: `certificate:${emission.id}`,
     payload: { name: emission.name, eventName: event.name, roleLabel: roleLabels[emission.certificate_role] || emission.certificate_role,
       version: emission.version, certificateCode: emission.certificate_code, reissue,
-      certificatesUrl: `${appBaseUrl()}/author/certificates`, platformName: identity.platformName }
+      certificatesUrl: `${appBaseUrl()}/evento/${event.id}/certificates`, platformName: identity.platformName }
   });
 }
 

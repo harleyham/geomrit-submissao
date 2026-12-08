@@ -20,6 +20,18 @@ Versão atual registrada: **V0.35**.
 
 > **Sobre a V0.2**: consolidando o estado funcional entregue (eventos, inscrições, artigos, presença, certificados, e-mails, avaliações etc.) e o **hardening de segurança** realizado em 24/08/2026 (bypass de CSRF, session fixation, `RequireSuperAdmin`, senhas legadas em hash, path traversal no upload, reset de senha forte e XSS por JSON cru). As correções pendentes de hardening permanecem documentadas em `plano.md` (Ciclo 6).
 
+## 2026-12-08 — E-mail de certificado: botão leva direto à página de certificados do evento após login
+
+- Bug reportado: o e-mail de certificado emitido/reemitido traz o botão "Acessar meus certificados" apontando para `/author/certificates`, que é um stub (desde o commit `70f0e1b`, 03/08/2026) que redireciona para `/author` — página sem botão de certificados. Sem sessão, o middleware `requireNonAdminAuthorAccess` redirecionava para `/login` **sem `?next=`**, e a whitelist `safeAfterLoginPath` só aceitava `/presenca/...` e `/evento/<id>/inscricao`: o usuário logava e caía em `/author`, sem acesso direto aos certificados.
+- `services/email.js` (`queueCertificateIssued`): `certificatesUrl` passa a ser `${appBaseUrl()}/evento/${event.id}/certificates` (página por evento, que já listava os certificados com download). O template único `certificate-issued.ejs` cobre HTML e texto (o texto plano extrai URLs de chaves terminadas em `Url` — `certificatesUrl` já estava coberto).
+- `routes/auth.js` (`safeAfterLoginPath`): whitelist ampliada para `/evento/<id>/certificates` (regex `^\/evento\/\d+\/(inscricao|certificates)$`) e para o caminho exato `/author/certificates` (link legado). O destino é preservado na sessão (`afterLoginPath`), sobrevive à regeneração do login e é consumido após o login e após o onboarding (troca de senha/completar perfil) — mecanismo já existente.
+- `routes/public.js` (`requireNonAdminAuthorAccess`): o redirect para o login passa a incluir `?next=<caminho atual>` (query removida; checagens de `//`, NUL e tamanho ≤ 200). O `GET /login` revalida contra a whitelist — caminhos fora dela (ex.: `/author`) são ignorados, sem open redirect.
+- `routes/public.js` (stub `GET /author/certificates`): em vez de `/author`, redireciona ao `/evento/<id>/certificates` do evento **mais recente** com certificado emitido do usuário (mesmo matching da rota por evento: `ce.user_id` ou e-mail da inscrição; `JOIN events` filtrando `published`/`encerrado` para evitar 404); sem certificado, cai em `/author`. Resolve os e-mails já enviados com o link antigo.
+- `views/login.ejs`: aviso contextual distinguindo destino — `/evento/<id>/certificates` e `/author/certificates` exibem "Entre para acessar seus certificados do evento." (com link "Voltar ao evento" quando há id); demais `next` mantêm o texto de inscrição.
+- `submissao.md`: atualizada a linha de `safeAfterLoginPath` (Seção Sessão), a tabela de rotas (`/author/certificates` agora descrito como stub legado com redirecionamento) e novo bullet na seção de E-mails descrevendo o botão do certificado e o fluxo pós-login.
+- Verificação: `node --check` em `routes/auth.js`, `routes/public.js` e `services/email.js` OK. Sem migração de banco; efetivo após reinício do servidor (sem hot-reload).
+- Status: **concluído (código + verificação técnica)**. Pendente validação funcional ponta a ponta em produção (clicar no e-mail sem sessão → login → `/evento/:id/certificates`; link legado → evento mais recente).
+
 ## 2026-10-26 — Usuários: filtros por primeiro acesso, data de cadastro e ordenação
 
 - Pedido: identificar rapidamente os novos usuários que ainda não definiram a senha e não concluíram o preenchimento dos dados pessoais, filtrando e ordenando pela data de solicitação de cadastro.
