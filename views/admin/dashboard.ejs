@@ -542,7 +542,7 @@
                 <a href="/admin/events/<%= request.event_id %>/participants/<%= request.id %>/edit"><%= request.name %></a><br>
                 <small style="color:var(--text-faint);"><%= request.email %></small>
               </td>
-              <td><a href="/admin/events/<%= request.event_id %>/participants"><%= request.event_name %></a></td>
+              <td><a href="/admin/events/<%= request.event_id %>/participants/<%= request.id %>/edit"><%= request.event_name %></a></td>
               <td><%= request.activity_names %></td>
               <td><%= new Date(request.updated_at).toLocaleDateString('pt-BR') %></td>
             </tr>
