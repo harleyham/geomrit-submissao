@@ -21,6 +21,10 @@ node_modules/
 .env
 .env.local
 
+# Backups (contêm dados de produção — nunca commitar)
+artigos-backup-*.zip
+*.pre-restore
+
 # Logs
 *.log
 
