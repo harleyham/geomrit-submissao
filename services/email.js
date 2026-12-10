@@ -10,6 +10,7 @@ const MAX_ATTEMPTS = 8;
 let transporter = null;
 let workerTimer = null;
 let reminderTimer = null;
+let activityReminderTimer = null;
 let processing = false;
 
 function text(value, fallback = '') {
@@ -673,6 +674,66 @@ function queueDueEventReminders() {
   return count;
 }
 
+// Rótulos dos tipos de atividade para e-mails (mesmo mapa de routes/reports.js;
+// duplicado aqui para manter o serviço independente das rotas).
+const ACTIVITY_TYPE_LABELS = { lecture: 'Palestra', seminar: 'Seminário', roundtable: 'Mesa-redonda', course: 'Minicurso', oral_presentation: 'Apresentação oral', poster_presentation: 'Apresentação pôster', breakfast: 'Café da manhã', coffee_break: 'Coffee Break', brunch: 'Brunch', lunch: 'Almoço', dinner: 'Jantar', other: 'Outra' };
+// Tipos de convívio (mesmos de PARTICIPANT_NON_SELECTABLE_ACTIVITY_TYPES em
+// routes/public.js): não recebem inscrição de participante e nunca geram lembrete.
+const SOCIAL_ACTIVITY_TYPES = ['breakfast', 'coffee_break', 'brunch', 'lunch', 'dinner'];
+
+function formatReminderDate(dateStr) {
+  const match = String(dateStr || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return text(dateStr);
+  return `${match[3]}/${match[2]}/${match[1]}`;
+}
+
+function formatReminderTime(timeStr) {
+  const match = String(timeStr || '').match(/^(\d{2}:\d{2})/);
+  return match ? match[1] : '';
+}
+
+// Lembrete da véspera por ATIVIDADE: atividades com date_start=amanhã (BR) em
+// eventos published geram e-mail para os participantes inscritos na atividade
+// (mesmo critério do lembrete de evento: conta ativa, aprovada, com e-mail).
+// Mesmos gatilhos do lembrete de evento: timer de 5 min, só a partir das 09h
+// (America/Sao_Paulo) e dedupe por atividade/pessoa/data de início.
+function queueDueActivityReminders() {
+  const now = brazilNowParts();
+  if (now.hour < 9) return 0;
+  const target = tomorrowDate(now.date);
+  const typePlaceholders = SOCIAL_ACTIVITY_TYPES.map(() => '?').join(',');
+  const activities = db.prepare(`SELECT a.id,a.name,a.activity_type,a.date_start,a.time_start,a.time_end,
+      e.id AS event_id,e.name AS event_name,e.location AS event_location,e.url AS event_url,
+      e.email_platform_name,e.email_sender_name,e.email_signature,e.email_contact,e.logo_path
+    FROM event_activities a
+    JOIN events e ON e.id=a.event_id
+    WHERE a.date_start=? AND e.status='published' AND a.activity_type NOT IN (${typePlaceholders})`).all(target, ...SOCIAL_ACTIVITY_TYPES);
+  let count = 0;
+  activities.forEach((activity) => {
+    const event = { name: activity.event_name, email_platform_name: activity.email_platform_name,
+      email_sender_name: activity.email_sender_name, email_signature: activity.email_signature,
+      email_contact: activity.email_contact, logo_path: activity.logo_path };
+    const identity = getEventIdentity(event);
+    const recipients = db.prepare(`SELECT DISTINCT u.id,u.name,u.email FROM participant_activity_enrollments pae
+      JOIN users u ON u.id=pae.user_id WHERE pae.activity_id=? AND u.is_public=1 AND u.approval_status='approved' AND TRIM(u.email)!=''`).all(activity.id);
+    const timeLabel = [formatReminderTime(activity.time_start), formatReminderTime(activity.time_end)].filter(Boolean).join('–');
+    recipients.forEach((user) => {
+      const queued = enqueueEmail({
+        eventId: activity.event_id, userId: user.id, recipientEmail: user.email, recipientName: user.name,
+        messageType: 'activity_reminder', templateName: 'activity-reminder', subject: `Lembrete: ${activity.name} acontece amanhã`,
+        identity, dedupeKey: `activity-reminder:${activity.id}:${user.id}:${activity.date_start}`,
+        payload: { name: user.name, eventName: activity.event_name, activityName: activity.name,
+          activityType: ACTIVITY_TYPE_LABELS[activity.activity_type] || null,
+          dateLabel: formatReminderDate(activity.date_start), timeLabel,
+          location: activity.event_location, siteUrl: activity.event_url,
+          eventUrl: `${appBaseUrl()}/evento/${activity.event_id}`, platformName: identity.platformName }
+      });
+      if (queued.inserted) count += 1;
+    });
+  });
+  return count;
+}
+
 function getTransporter() {
   if (transporter) return transporter;
   const port = Number(process.env.SMTP_PORT || 465);
@@ -761,17 +822,22 @@ function startEmailWorkers() {
   db.prepare("UPDATE email_outbox SET status='failed',next_attempt_at=datetime('now','-3 hours'),last_error='Envio interrompido por reinício.' WHERE status='sending'").run();
   workerTimer = setInterval(processEmailQueue, 15000);
   reminderTimer = setInterval(queueDueEventReminders, 5 * 60 * 1000);
+  activityReminderTimer = setInterval(queueDueActivityReminders, 5 * 60 * 1000);
   workerTimer.unref();
   reminderTimer.unref();
+  activityReminderTimer.unref();
   processEmailQueue();
   queueDueEventReminders();
+  queueDueActivityReminders();
 }
 
 async function stopEmailWorkers() {
   if (workerTimer) clearInterval(workerTimer);
   if (reminderTimer) clearInterval(reminderTimer);
+  if (activityReminderTimer) clearInterval(activityReminderTimer);
   workerTimer = null;
   reminderTimer = null;
+  activityReminderTimer = null;
   while (processing) {
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
@@ -788,6 +854,6 @@ module.exports = {
   queueAccountRequested, queueAccountVerification, resendAccountVerification, queueAccountApproved, queuePasswordReset, queueRecoveryEmailConfirmation, queueImportedAccount, queueImportedRegistration, queuePublicRegistrationSubmission,
   queueRegistrationReviewDecision, queueParticipantActivitiesUpdated, queueActivityRequestDecision,
   createImportBatch, getImportBatchEmailSummary, authorizeImportBatch,
-  queueCertificateIssued, queueVideoLinkNotifications, queueDueEventReminders,
+  queueCertificateIssued, queueVideoLinkNotifications, queueDueEventReminders, queueDueActivityReminders,
   createSetupToken, startEmailWorkers, stopEmailWorkers, isValidHttpUrl, appBaseUrl
 };
