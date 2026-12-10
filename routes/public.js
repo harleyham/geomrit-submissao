@@ -1028,10 +1028,21 @@ function parseRequestedActivityIds(value) {
   } catch (_) { return []; }
 }
 
-function validateRegistrationActivities(eventId, activityIds) {
+function activityHasPassed(activity) {
+  const lastDate = activity && (activity.date_end || activity.date_start);
+  const parsed = lastDate ? brDate(lastDate) : null;
+  return Boolean(parsed && parsed < brToday());
+}
+
+function validateRegistrationActivities(eventId, activityIds, previouslyEnrolledIds = []) {
   const activities = getPublicEventActivities(eventId);
   if (activities.length && !activityIds.length) return 'Selecione ao menos uma atividade para concluir a inscrição.';
   const allowed = new Set(activities.map((activity) => Number(activity.id)));
+  const previouslyEnrolled = new Set((previouslyEnrolledIds || []).map(Number));
+  const pastActivityIds = new Set(activities.filter(activityHasPassed).map((activity) => Number(activity.id)));
+  if (activityIds.some((id) => pastActivityIds.has(Number(id)) && !previouslyEnrolled.has(Number(id)))) {
+    return 'Não é possível solicitar inscrição em atividades que já passaram.';
+  }
   // Atividades automaticas (obrigatorias/padrao) nao aparecem na escolha mas
   // sao gravadas pelo servidor: ids delas em POSTs (inclusive de inscricoes
   // existentes com retroativo) continuam validos.
@@ -1063,7 +1074,8 @@ function validateListenerRegistrationForm(formData, event, existingRegistration,
   if (!formData.name || !formData.email) {
     errors.push('Nome e e-mail são obrigatórios para a inscrição no evento.');
   }
-  const activityError = validateRegistrationActivities(event.id, formData.activity_ids || []);
+  const previouslyEnrolledIds = existingRegistration ? getRegistrationActivityIds(existingRegistration.id) : [];
+  const activityError = validateRegistrationActivities(event.id, formData.activity_ids || [], previouslyEnrolledIds);
   if (activityError) errors.push(activityError);
 
   if (event.offers_subsidy && formData.subsidy_requested) {
@@ -1141,11 +1153,13 @@ function removeReplacedRegistrationFiles(existingRegistration, uploadedFiles) {
 function renderListenerRegistrationForm(req, res, event, options = {}) {
   const eventWithMeta = withSubmissionMeta(withAreaMeta(event));
   const formData = { ...(options.formData || {}) };
-  formData.activity_ids = enforceRequiredActivities(event.id, formData.activity_ids || [], options.previouslyEnrolledIds || []);
   const isAuthenticated = options.isAuthenticated !== undefined
     ? Boolean(options.isAuthenticated)
     : Boolean(req.session && req.session.userId);
   const registrationForJustifications = isAuthenticated ? getOwnedEventRegistration(event.id, req) : null;
+  const previouslyEnrolledIds = options.previouslyEnrolledIds
+    || (registrationForJustifications ? getRegistrationActivityIds(registrationForJustifications.id) : []);
+  formData.activity_ids = enforceRequiredActivities(event.id, formData.activity_ids || [], previouslyEnrolledIds);
   const registrationWindow = getRegistrationWindow(eventWithMeta);
   if (event.status === 'encerrado') registrationWindow.isOpen = false;
   res.render('public/event-register', {
@@ -1157,6 +1171,8 @@ function renderListenerRegistrationForm(req, res, event, options = {}) {
     alreadyRegistered: !!options.alreadyRegistered,
     registrationType: options.registrationType || null,
     registrationStatus: options.registrationStatus || null,
+    previouslyEnrolledIds: new Set(previouslyEnrolledIds.map(Number)),
+    todayDate: brToday().toISOString().slice(0, 10),
     activities: getPublicEventActivities(event.id),
     justificationFiles: getRegistrationJustificationNames(registrationForJustifications ? registrationForJustifications.id : null),
     registrationWindow,
@@ -1533,6 +1549,7 @@ router.get('/evento/:id', (req, res) => {
     rejectedActivityIds,
     justifiedActivityIds,
     canEnrollCourses,
+    todayDate: brToday().toISOString().slice(0, 10),
     hasInterestActivities: interestActivities.length > 0,
     isLoggedIn: !!(req.session && req.session.userId),
     success: req.query.success || null,
@@ -2286,7 +2303,7 @@ router.post('/evento/:id/atividades', registrationLimiter, requireNonAdminAuthor
   } else {
     const submitted = Array.isArray(req.body.activity_ids) ? req.body.activity_ids : [req.body.activity_ids];
     const activityIds = enforceRequiredActivities(event.id, submitted.filter((id) => Number.isInteger(Number(id))), getRegistrationActivityIds(registration.id));
-    const validationError = validateRegistrationActivities(event.id, activityIds);
+    const validationError = validateRegistrationActivities(event.id, activityIds, getRegistrationActivityIds(registration.id));
     if (validationError) return res.redirect(backTo(`error=${encodeURIComponent(validationError)}`));
     if (getCapacityBlockedActivityIds(activityIds, getRegistrationActivityIds(registration.id)).length > 0) {
       return res.redirect(backTo(`error=${encodeURIComponent('Uma das atividades selecionadas não possui mais vagas disponíveis.')}`));
@@ -2382,11 +2399,12 @@ router.post('/evento/:id/atividades/inscricao', activityEnrollLimiter, requireNo
   const enable = String(req.body.enabled) !== '0';
   if (!Number.isInteger(activityId) || activityId <= 0) return fail('Atividade inválida.');
   const activity = db.prepare(`
-    SELECT id,name,requires_approval,COALESCE(requires_justification,0) AS requires_justification FROM event_activities
+    SELECT id,name,date_start,date_end,requires_approval,COALESCE(requires_justification,0) AS requires_justification FROM event_activities
     WHERE id=? AND event_id=? AND activity_type='course'
       AND instr(',' || replace(COALESCE(eligible_roles,''),' ','') || ',', ',participant,') > 0
   `).get(activityId, event.id);
   if (!activity) return fail('Esta atividade não está aberta para inscrição de participantes.');
+  if (enable && activityHasPassed(activity)) return fail('Não é possível solicitar inscrição em uma atividade que já passou.');
 
   let requiredForParticipants = 0;
   try { requiredForParticipants = db.prepare('SELECT (COALESCE(required_for_participants,0) = 1 OR COALESCE(default_for_participants,0) = 1) AS flag FROM event_activities WHERE id=?').get(activityId).flag || 0; } catch (_) { requiredForParticipants = 0; }
@@ -2486,11 +2504,15 @@ router.post('/evento/:id/atividades/inscricao-justificativa', activityEnrollLimi
   const activityId = Number(req.body.activity_id);
   if (!Number.isInteger(activityId) || activityId <= 0) return fail('Atividade inválida.');
   const activity = db.prepare(`
-    SELECT id,name,requires_approval,COALESCE(requires_justification,0) AS requires_justification FROM event_activities
+    SELECT id,name,date_start,date_end,requires_approval,COALESCE(requires_justification,0) AS requires_justification FROM event_activities
     WHERE id=? AND event_id=? AND activity_type='course'
       AND instr(',' || replace(COALESCE(eligible_roles,''),' ','') || ',', ',participant,') > 0
   `).get(activityId, event.id);
   if (!activity) return fail('Esta atividade não está aberta para inscrição de participantes.');
+  if (activityHasPassed(activity)) {
+    if (req.file) removeActivityJustificationFile(`activity-justifications/${req.file.filename}`);
+    return fail('Não é possível solicitar inscrição em uma atividade que já passou.');
+  }
   const requiresAnalysis = event.registration_approval_mode === 'review' || Number(activity.requires_approval) === 1;
   if (!requiresAnalysis || Number(activity.requires_justification) !== 1) {
     return fail(`"${activity.name}" não exige envio de justificativa. Marque a atividade na página para solicitá-la.`);

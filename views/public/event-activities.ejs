@@ -34,7 +34,10 @@
     .activities { display:grid; gap:.8rem; margin:1.25rem 0; }
     .activity { display:flex; gap:.85rem; align-items:flex-start; padding:1rem; border:1px solid var(--border-strong); border-radius:12px; background:var(--surface-subtle); cursor:pointer; }
     .activity:has(input:checked) { border-color:var(--primary); background:var(--surface-selected); }
-    .activity input[type=checkbox] { width:18px; height:18px; margin-top:.15rem; accent-color:var(--primary); }
+    .activity input[type=checkbox] { appearance:none; -webkit-appearance:none; display:inline-grid; place-content:center; flex:none; width:18px; height:18px; margin-top:.15rem; border:2px solid var(--border-strong); border-radius:3px; background:var(--surface); cursor:pointer; }
+    .activity input[type=checkbox]:checked { border-color:#15803d; background:#16a34a; }
+    .activity input[type=checkbox]:checked::after { content:'✓'; color:#fff; font-size:13px; font-weight:800; line-height:1; }
+    .activity input[type=checkbox]:disabled { cursor:not-allowed; }
     .activity-wrap { display:flex; flex-direction:column; gap:.55rem; }
     .evaluation textarea { width:100%; resize:vertical; min-height:3.2rem; padding:.65rem .8rem; border-radius:10px; border:1px solid var(--border-strong); background:var(--surface-input); color:var(--text); font-family:inherit; font-size:.9rem; line-height:1.5; }
     .evaluation textarea:focus { outline:none; border-color:var(--primary); }

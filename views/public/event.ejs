@@ -309,7 +309,14 @@
             .interest-alert-note { color:var(--link); background:var(--surface-selected); border:1px solid var(--primary-border); }
             .act-item-interest { display:flex; gap:.55rem; align-items:flex-start; cursor:pointer; }
             .act-item-interest input[type=checkbox] { width:17px; height:17px; margin-top:.1rem; accent-color:var(--primary); flex:none; }
-            .act-item:has(input:checked) { border-color:var(--primary); background:var(--surface-selected); }
+            .act-item-interest input.course-enroll { appearance:none; -webkit-appearance:none; position:relative; display:inline-grid; place-content:center; border:2px solid var(--border-strong); border-radius:3px; background:var(--surface); cursor:pointer; }
+            .act-item-interest input.course-enroll:checked::after { content:'✓'; color:#fff; font-size:13px; font-weight:800; line-height:1; }
+            .act-item-interest input.course-enroll[data-state="requested"] { background:#eab308; border-color:#ca8a04; }
+            .act-item-interest input.course-enroll[data-state="enrolled"] { background:#16a34a; border-color:#15803d; }
+            .act-item-interest input.course-enroll[data-state="denied"] { background:#dc2626; border-color:#b91c1c; cursor:not-allowed; }
+            .act-item-interest input.course-enroll[data-state="denied"]::after { content:'×'; color:#fff; font-size:15px; font-weight:800; line-height:1; }
+            .act-item-interest input.course-enroll:disabled:not([data-state="denied"]) { cursor:not-allowed; }
+            .act-item:has(input:not(.course-enroll):checked) { border-color:var(--primary); background:var(--surface-selected); }
             .interest-form-actions { display:flex; align-items:center; gap:1rem; margin-top:14px; flex-wrap:wrap; }
             .interest-form-help { color:var(--text-muted); font-size:.8rem; }
             .interest-status { font-size:.8rem; font-weight:600; }
@@ -336,13 +343,14 @@
                 <section class="act-type-card">
                   <h3 class="act-type-head"><span class="act-badge" style="background:<%= st[0] %>;color:<%= st[1] %>"><%= actTypeMap[type] %></span> <span class="act-type-count">(<%= items.length %> atividade<%= items.length > 1 ? 's' : '' %>)</span></h3>
                   <div class="act-type-grid">
-                    <% items.forEach(function(a){ var hasSess = a.sessions && a.sessions.length; var isInterest = canMarkInterests && interestEligibleIds.has(a.id);
-                       var isCourse = type === 'course';
-                       var seats = isCourse && seatsByActivity ? seatsByActivity[a.id] : null;
+                     <% items.forEach(function(a){ var hasSess = a.sessions && a.sessions.length; var isInterest = canMarkInterests && interestEligibleIds.has(a.id);
+                        var isCourse = type === 'course';
+                        var activityPast = Boolean((a.date_end || a.date_start) && String(a.date_end || a.date_start).slice(0, 10) < todayDate);
+                        var seats = isCourse && seatsByActivity ? seatsByActivity[a.id] : null;
                        var isEnrolled = isCourse && typeof enrolledActivityIds !== 'undefined' && enrolledActivityIds.has(a.id);
                        var isRequested = isCourse && typeof pendingActivityRequests !== 'undefined' && pendingActivityRequests.has(a.id);
                        var isDenied = isCourse && !isEnrolled && typeof rejectedActivityIds !== 'undefined' && rejectedActivityIds.has(a.id);
-                       var canToggle = isCourse && canEnrollCourses && !isEnrolled && !isRequested && !isDenied && (!seats || !seats.full);
+                        var canToggle = isCourse && canEnrollCourses && !isDenied && (activityPast ? (isEnrolled || isRequested) : (!isEnrolled && (isRequested || !seats || !seats.full)));
                        var requiresJustification = isCourse && Number(a.requires_justification) === 1 && (event.registration_approval_mode === 'review' || Number(a.requires_approval) === 1);
                         var hasJustification = isCourse && typeof justifiedActivityIds !== 'undefined' && justifiedActivityIds.has(a.id);
                         var datePending = !a.date_start && !a.date_end; %>
@@ -350,10 +358,10 @@
                        <div class="act-item<% if (datePending) { %> act-item-pending<% } %>">
                          <% if (isCourse) { %>
                           <label class="act-item-interest">
-                            <input type="checkbox" class="course-enroll" data-activity="<%= a.id %>" data-url="/evento/<%= event.id %>/atividades/inscricao" data-requires-justification="<%= requiresJustification ? '1' : '0' %>" data-justified="<%= hasJustification ? '1' : '0' %>" <%= (isEnrolled || isRequested) ? 'checked' : '' %> <%= canToggle ? '' : 'disabled' %>>
+                            <input type="checkbox" class="course-enroll" data-activity="<%= a.id %>" data-past="<%= activityPast ? '1' : '0' %>" data-state="<%= isEnrolled ? 'enrolled' : (isRequested ? 'requested' : (isDenied ? 'denied' : 'none')) %>" data-url="/evento/<%= event.id %>/atividades/inscricao" data-requires-justification="<%= requiresJustification ? '1' : '0' %>" data-justified="<%= hasJustification ? '1' : '0' %>" <%= (isEnrolled || isRequested || isDenied) ? 'checked' : '' %> <%= canToggle ? '' : 'disabled' %>>
                             <span class="act-item-title"><%= a.name %><%- requiredBadge %></span>
                           </label>
-                          <% var enrollState = []; if (seats) { enrollState.push('Inscritos: ' + seats.enrolled + '/' + seats.max + (seats.full ? ' · Esgotado' : (' · Restam ' + seats.remaining + ' vaga' + (seats.remaining === 1 ? '' : 's')))); } if (isEnrolled) { enrollState.push('✓ Inscrito'); } else if (isRequested) { enrollState.push(hasJustification ? 'Pedido em análise · justificativa enviada' : 'Pedido em análise'); } else if (isDenied) { enrollState.push('Pedido negado pela organização'); } else if (!canEnrollCourses) { enrollState.push(registration ? 'Inscrição no evento necessária para solicitar' : 'Entre e inscreva-se no evento para solicitar'); } else if (requiresJustification) { enrollState.push('Exige justificativa em PDF (currículo ou motivo do interesse)'); } %>
+                           <% var enrollState = []; if (seats) { enrollState.push('Inscritos: ' + seats.enrolled + '/' + seats.max + (seats.full ? ' · Esgotado' : (' · Restam ' + seats.remaining + ' vaga' + (seats.remaining === 1 ? '' : 's')))); } if (isEnrolled) { enrollState.push('✓ Inscrito'); } else if (isRequested) { enrollState.push(hasJustification ? 'Pedido em análise · justificativa enviada' : 'Pedido em análise'); } else if (isDenied) { enrollState.push('Pedido negado pela organização'); } else if (activityPast) { enrollState.push('Inscrições encerradas — atividade já passou'); } else if (!canEnrollCourses) { enrollState.push(registration ? 'Inscrição no evento necessária para solicitar' : 'Entre e inscreva-se no evento para solicitar'); } else if (requiresJustification) { enrollState.push('Exige justificativa em PDF (currículo ou motivo do interesse)'); } %>
                           <small class="act-item-meta course-enroll-state" style="color:var(--text-muted)"><%= enrollState.join(' · ') %></small>
                           <small class="course-enroll-feedback" hidden style="display:block;color:var(--danger)"></small>
                         <% } else if (isInterest) { %>
@@ -786,14 +794,14 @@
             var data = r.data || {};
             if (data.ok !== true) throw new Error(data.error || 'Não foi possível alterar a inscrição.');
             if (data.state === 'requested') {
-              cb.checked = true; cb.disabled = true;
-              if (state) state.textContent = seatsLabel(data).concat('Pedido em análise').join(' · ');
+              cb.dataset.state = 'requested'; cb.checked = true; cb.disabled = false;
+              if (state) state.textContent = seatsLabel(data).concat('Pedido em análise · clique para cancelar').join(' · ');
             } else if (data.state === 'enrolled') {
-              cb.checked = true; cb.disabled = true;
+              cb.dataset.state = 'enrolled'; cb.checked = true; cb.disabled = true;
               if (state) state.textContent = seatsLabel(data).concat('✓ Inscrito').join(' · ');
             } else {
-              cb.checked = false; cb.disabled = false;
-              if (state) state.textContent = seatsLabel(data).join(' · ');
+              cb.dataset.state = 'none'; cb.checked = false; cb.disabled = cb.dataset.past === '1';
+              if (state) state.textContent = cb.dataset.past === '1' ? 'Inscrições encerradas — atividade já passou' : seatsLabel(data).join(' · ');
             }
           }).catch(function(err) {
             cb.checked = !wasChecked; cb.disabled = false;
