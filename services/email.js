@@ -76,8 +76,24 @@ function getGlobalIdentity() {
   };
 }
 
+// Modo de identidade forçada do ambiente (MAIL_FORCE_ENV_IDENTITY): quando
+// definida, TODOS os e-mails enviados por este processo usam a identidade do
+// .env (MAIL_FROM_NAME, MAIL_SIGNATURE, MAIL_PLATFORM_NAME, MAIL_REPLY_TO,
+// MAIL_FROM_ADDRESS) — inclusive os disparados por evento (lembretes,
+// certificados, transmissões, decisões de inscrição), que normalmente usam a
+// identidade gravada no evento (colunas events.email_*). Pensado para
+// instâncias de teste se identificarem como teste; desligado por padrão
+// (produção inalterada). Mensagens já enfileiradas antes de ligar o modo
+// mantêm a identidade gravada no outbox.
+function isForceEnvIdentity() {
+  return Boolean(text(process.env.MAIL_FORCE_ENV_IDENTITY));
+}
+
 function getEventIdentity(event) {
   const global = getGlobalIdentity();
+  if (isForceEnvIdentity()) {
+    return { ...global, logoPath: event.logo_path || null };
+  }
   return {
     platformName: text(event.email_platform_name, event.name),
     senderName: text(event.email_sender_name, event.name),

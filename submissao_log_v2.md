@@ -20,6 +20,16 @@ Versão atual registrada: **V0.35**.
 
 > **Sobre a V0.2**: consolidando o estado funcional entregue (eventos, inscrições, artigos, presença, certificados, e-mails, avaliações etc.) e o **hardening de segurança** realizado em 24/08/2026 (bypass de CSRF, session fixation, `RequireSuperAdmin`, senhas legadas em hash, path traversal no upload, reset de senha forte e XSS por JSON cru). As correções pendentes de hardening permanecem documentadas em `plano.md` (Ciclo 6).
 
+## 2026-12-10 — `MAIL_FORCE_ENV_IDENTITY`: identidade do `.env` em todos os e-mails (modo de teste)
+
+- Contexto (incidente do dia): a instância de teste `/root/Codigo/artigo-test` (banco copiado de produção, subida às 11:03 BRT com o código novo e SMTP de produção) enviou a 2ª onda de lembretes da atividade "Fundamentals of Deep Learning" (16 e-mails, 11:03–11:07 BRT) — idênticos aos da instância principal, porque lembretes (e todo e-mail de evento) usam a **identidade do evento gravada no banco** (`events.email_*`, fallback: nome do evento / "Equipe organizadora"), e não a identidade global do `.env`. O `.env` de teste tinha `MAIL_FROM_NAME=Equipe de Testes` etc., mas esses valores só entram em e-mails de identidade global (conta, reset, importação).
+- `services/email.js`: novo helper `isForceEnvIdentity()` (flag `MAIL_FORCE_ENV_IDENTITY`, qualquer valor não vazio liga) e ramificação em `getEventIdentity()`: com o modo ligado, a identidade retorna `{...getGlobalIdentity(), logoPath: event.logo_path || null}` — remetente, assinatura, plataforma, reply-to e from-address vêm do `.env` em **todos** os e-mails, inclusive os 14 caminhos de e-mail de evento (lembretes de evento/atividade, certificados, transmissões, decisões de inscrição, importações por evento); o logo do evento é preservado. Desligado por padrão: comportamento de produção inalterado.
+- Mensagens já enfileiradas mantêm a identidade gravada no outbox (`from_name`, `payload.signature/platformName`) — o modo deve ser ativado antes de enfileirar.
+- Docs: `submissao.md` (seção de E-mails, novo bullet) e `README.md` (bullet de e-mails transacionais + tabela de variáveis de ambiente).
+- Verificação: `node --check`; teste funcional de `getEventIdentity()` nos dois estados (OFF: identidade do evento com fallbacks; ON: `Equipe de Testes` / `Ambiente de testes` / `Plataforma de Eventos - Teste` do `.env`, logo preservado); smoke de boot com o flag ligado (HTTP 200, stderr limpo). Sem migração; efetivo após reinício com a variável definida.
+- Ação operacional correlata (servidor): instância espúria do `artigo-test` encerrada pelo operador e SMTP desativado no `.env` dela (`SMTP_USER`/`SMTP_PASS` vazios); com o modo de testes agora disponível, recomenda-se definir `MAIL_FORCE_ENV_IDENTITY=1` no `.env` do `artigo-test`.
+- Status: **concluído (código + verificação técnica)**.
+
 ## 2026-12-10 — Lembrete de e-mail na véspera por atividade (inscritos)
 
 - Pedido: lembrete no dia anterior de **cada atividade** para os seus inscritos (antes existia apenas o lembrete do evento — véspera do `date_start` do evento).
