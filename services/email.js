@@ -77,7 +77,8 @@ function getGlobalIdentity() {
 }
 
 // Modo de identidade forçada do ambiente (MAIL_FORCE_ENV_IDENTITY): quando
-// definida, TODOS os e-mails enviados por este processo usam a identidade do
+// definida com valor não vazio (0/false/off/no desligam), TODOS os e-mails
+// enviados por este processo usam a identidade do
 // .env (MAIL_FROM_NAME, MAIL_SIGNATURE, MAIL_PLATFORM_NAME, MAIL_REPLY_TO,
 // MAIL_FROM_ADDRESS) — inclusive os disparados por evento (lembretes,
 // certificados, transmissões, decisões de inscrição), que normalmente usam a
@@ -86,7 +87,12 @@ function getGlobalIdentity() {
 // (produção inalterada). Mensagens já enfileiradas antes de ligar o modo
 // mantêm a identidade gravada no outbox.
 function isForceEnvIdentity() {
-  return Boolean(text(process.env.MAIL_FORCE_ENV_IDENTITY));
+  // Booleano de ambiente: ausente/vazio e 0/false/off/no (case-insensitive)
+  // desligam; qualquer outro valor não vazio liga. Assim `=0` explícito no
+  // .env de produção é inofensivo e autofalante.
+  const value = String(process.env.MAIL_FORCE_ENV_IDENTITY || '').trim().toLowerCase();
+  if (!value || value === '0' || value === 'false' || value === 'off' || value === 'no') return false;
+  return true;
 }
 
 function getEventIdentity(event) {
