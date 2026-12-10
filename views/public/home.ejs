@@ -59,6 +59,7 @@
         <% if (isAdmin || isReviewer || isPublic) { %>
           <a href="<%= (isAdmin || isEventAdmin) ? '/admin/dashboard' : isReviewer ? '/reviewer' : '/author' %>" class="btn btn-secondary"><%= (isAdmin || isEventAdmin) ? 'Dashboard' : isReviewer ? 'Revisor' : 'Área do Participante' %></a>
           <span class="session-pill"><%= userEmail %></span>
+          <a href="/author" class="btn btn-secondary">Área do Participante</a>
           <form method="POST" action="<%= isAdmin ? '/admin/logout' : isReviewer ? '/reviewer/logout' : '/login/logout' %>" style="display:inline">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>">
             <button type="submit" class="btn btn-logout">Sair</button>

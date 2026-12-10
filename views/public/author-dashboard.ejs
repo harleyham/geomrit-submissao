@@ -230,7 +230,6 @@
                         <a href="/evento/<%= participation.event_id %>/qr-presenca" class="btn btn-secondary">QR de presença</a>
                       <% } %>
                       <% if (participation.registration_type === 'listener') { %>
-                        <a href="/evento/<%= participation.event_id %>/inscricao" class="btn btn-secondary">Ver Inscrição</a>
                         <% if (participation.can_cancel) { %>
                           <form method="POST" action="/evento/<%= participation.event_id %>/inscricao/cancelar" style="display:inline;" onsubmit="return confirm('Cancelar sua inscripçao neste evento?')" nonce="<%= cspNonce %>">
                             <button type="submit" class="btn btn-danger">Cancelar</button>
