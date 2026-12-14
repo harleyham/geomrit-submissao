@@ -129,6 +129,15 @@
           <div class="detail-label">Submetido em</div>
           <div class="detail-value"><%= new Date(article.created_at).toLocaleString('pt-BR') %></div>
         </div>
+        <% if (scoreStats && scoreStats.scored_count > 0) { %>
+        <div class="detail-item">
+          <div class="detail-label">Nota Média</div>
+          <div class="detail-value">
+            <strong><%= Number(scoreStats.avg_score).toFixed(2).replace('.', ',') %></strong>
+            <span style="color:var(--text-muted);font-size:0.8rem;">(média de <%= scoreStats.scored_count %> nota<%= scoreStats.scored_count > 1 ? 's' : '' %> de revisor<%= scoreStats.scored_count > 1 ? 'es' : '' %>)</span>
+          </div>
+        </div>
+        <% } %>
       </div>
     </div>
 
@@ -185,6 +194,9 @@
             </div>
             <div class="revisor-actions">
               <span class="badge badge-in-review"><%= reviewer.assignment_status === 'reviewed' ? 'Parecer enviado' : reviewer.assignment_status === 'accepted' ? 'Aceita' : reviewer.assignment_status === 'declined' ? 'Recusada' : 'Pendente' %></span>
+              <% if (reviewer.score != null) { %>
+                <span class="badge badge-oral">Nota <%= reviewer.score %></span>
+              <% } %>
               <% if (reviewer.recommendation) { %>
                 <span class="badge <%= reviewer.recommendation === 'approved' ? 'badge-approved' : reviewer.recommendation === 'rejected' ? 'badge-rejected' : 'badge-in-review' %>">
                   <%= reviewer.recommendation === 'approved' ? 'Recomenda aprovação' : reviewer.recommendation === 'rejected' ? 'Recomenda rejeição' : 'Solicita revisão' %>

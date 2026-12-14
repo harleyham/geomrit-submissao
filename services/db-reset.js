@@ -364,7 +364,7 @@ function migrateSchema(db) {
     CREATE TABLE IF NOT EXISTS reports (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       assignment_id INTEGER NOT NULL,
-      score INTEGER CHECK(score BETWEEN 1 AND 5),
+      score REAL CHECK(score BETWEEN 1 AND 5),
       report TEXT,
       recommendation TEXT CHECK(recommendation IN ('approved', 'rejected', 'revision_requested')),
       suggested_type TEXT CHECK(suggested_type IN ('oral', 'poster') OR suggested_type IS NULL),
@@ -1251,6 +1251,36 @@ function backfillColumnSteps(db) {
     const reportColumns = db.prepare("PRAGMA table_info(reports)").all().map(c => c.name);
     if (!reportColumns.includes('suggested_type')) db.exec("ALTER TABLE reports ADD COLUMN suggested_type TEXT CHECK(suggested_type IN ('oral', 'poster') OR suggested_type IS NULL)");
   } catch(e) { throw e; }
+
+  // Nota atribuída pelo revisor no parecer (reports.score): escala 1–5 com
+  // decimais (média de fatores). A coluna nasceu INTEGER; rebuild idempotente
+  // para REAL quando o DDL legado ainda a declara INTEGER (mesmo padrão do
+  // rebuild de certificate_emissions). Roda depois do ALTER de
+  // suggested_type acima, garantindo que a coluna exista na cópia.
+  try {
+    const reportsSql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='reports'").get()?.sql || '';
+    if (/score\s+INTEGER/i.test(reportsSql)) {
+      db.pragma('foreign_keys = OFF');
+      db.transaction(() => {
+        db.exec(`CREATE TABLE reports_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          assignment_id INTEGER NOT NULL,
+          score REAL CHECK(score BETWEEN 1 AND 5),
+          report TEXT,
+          recommendation TEXT CHECK(recommendation IN ('approved', 'rejected', 'revision_requested')),
+          suggested_type TEXT CHECK(suggested_type IN ('oral', 'poster') OR suggested_type IS NULL),
+          created_at DATETIME DEFAULT (datetime('now', '-3 hours')),
+          updated_at DATETIME DEFAULT (datetime('now', '-3 hours')),
+          FOREIGN KEY (assignment_id) REFERENCES assignments(id) ON DELETE CASCADE
+        );`);
+        db.exec(`INSERT INTO reports_new (id, assignment_id, score, report, recommendation, suggested_type, created_at, updated_at)
+          SELECT id, assignment_id, score, report, recommendation, suggested_type, created_at, updated_at FROM reports;`);
+        db.exec('DROP TABLE reports');
+        db.exec('ALTER TABLE reports_new RENAME TO reports');
+      })();
+      db.pragma('foreign_keys = ON');
+    }
+  } catch (e) { try { db.pragma('foreign_keys = ON'); } finally { throw e; } }
 
   try {
     const authorRegistrations = db.prepare(`

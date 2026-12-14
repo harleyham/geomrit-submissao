@@ -121,7 +121,9 @@ const validators = {
   reviewerForm: [
     body('recommendation').isIn(['approved', 'rejected', 'revision_requested']).withMessage('Recomendação inválida.'),
     body('review_notes').optional().trim().isLength({ max: 10000 }),
-    body('suggested_type').optional({ values: 'falsy' }).isIn(['oral', 'poster']).withMessage('Modalidade sugerida inválida.')
+    body('suggested_type').optional({ values: 'falsy' }).isIn(['oral', 'poster']).withMessage('Modalidade sugerida inválida.'),
+    // Aceita vírgula ou ponto como separador decimal ("4,5" → "4.5").
+    body('score').optional({ values: 'falsy' }).trim().customSanitizer((value) => (typeof value === 'string' ? value.replace(',', '.') : value)).isFloat({ min: 1, max: 5 }).withMessage('A nota atribuída deve ser um número entre 1 e 5 (decimais com ponto ou vírgula).')
   ],
   finalDecision: [
     body('final_status').isIn(['pending', 'in_review', 'approved', 'rejected']).withMessage('Status inválido.'),

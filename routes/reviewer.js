@@ -1,9 +1,79 @@
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
 const { db } = require('../db');
 const { strictLimiter } = require('../security/rate-limits');
 const { validators: v, validateAndHandle } = require('../security/validation');
 
 const router = express.Router();
+
+// Tipos de documento do pedido de subsídio (mesmo mapeamento da rota admin
+// /admin/events/:id/subsidies/:registrationId/document/:documentType).
+const SUBSIDY_DOCUMENT_TYPES = {
+  'academic-history': { pathField: 'academic_history_pdf_path', nameField: 'academic_history_original_name', label: 'Histórico Escolar' },
+  'motivation-letter': { pathField: 'motivation_letter_pdf_path', nameField: 'motivation_letter_original_name', label: 'Carta de Motivação' },
+  'recommendation-letter': { pathField: 'recommendation_letter_pdf_path', nameField: 'recommendation_letter_original_name', label: 'Carta de Recomendação' }
+};
+
+// Contra path traversal: aceita apenas nome simples que exista em uploads/
+// (mesmo padrão do ZIP de artigos do evento em routes/articles.js).
+function getSafeUploadPath(storedPath) {
+  if (!storedPath) return null;
+  const fileName = String(storedPath);
+  if (!fileName || path.basename(fileName) !== fileName) return null;
+  const absolutePath = path.join(__dirname, '..', 'uploads', fileName);
+  return fs.existsSync(absolutePath) ? absolutePath : null;
+}
+
+// As notas da revisão ficam em reports.report; quando o parecer recomenda
+// rejeição com motivo, o POST anexa o motivo ao texto
+// ("...notas\n\nMotivo da rejeicao: motivo"). Para reapresentar os campos
+// separados ao reeditar, o texto é dividido pelo marcador quando existe.
+const REJECTION_MARKER = '\n\nMotivo da rejeicao: ';
+
+function splitReportForPrefill(existingReport) {
+  if (!existingReport) return existingReport;
+  const report = typeof existingReport.report === 'string' ? existingReport.report : '';
+  const markerIndex = report.indexOf(REJECTION_MARKER);
+  if (markerIndex >= 0) {
+    return {
+      ...existingReport,
+      report: report.slice(0, markerIndex),
+      rejection_reason: report.slice(markerIndex + REJECTION_MARKER.length)
+    };
+  }
+  return { ...existingReport, report, rejection_reason: '' };
+}
+
+// Inscrição do autor do artigo no evento do artigo com pedido de subsídio
+// (vínculo por conta ou por e-mail de submissão, como na Área do Participante).
+function getSubmitterSubsidyRegistration(article) {
+  if (article.submitter_user_id) {
+    const byUser = db.prepare('SELECT * FROM event_registrations WHERE event_id = ? AND subsidy_requested = 1 AND user_id = ? LIMIT 1').get(article.event_id, article.submitter_user_id);
+    if (byUser) return byUser;
+  }
+  const email = String(article.email_submission || '').trim();
+  if (email) {
+    return db.prepare('SELECT * FROM event_registrations WHERE event_id = ? AND subsidy_requested = 1 AND LOWER(TRIM(email)) = LOWER(TRIM(?)) LIMIT 1').get(article.event_id, email);
+  }
+  return null;
+}
+
+function getSubmissionFiles(article) {
+  const registration = getSubmitterSubsidyRegistration(article);
+  const subsidyDocuments = [];
+  if (registration) {
+    for (const [type, config] of Object.entries(SUBSIDY_DOCUMENT_TYPES)) {
+      if (getSafeUploadPath(registration[config.pathField])) {
+        subsidyDocuments.push({ type, label: config.label });
+      }
+    }
+  }
+  return {
+    hasArticleFile: Boolean(getSafeUploadPath(article.pdf_path)),
+    subsidyDocuments
+  };
+}
 
 function getReviewerDashboardData(reviewerId, reviewerName) {
   const stats = db.prepare(`
@@ -133,14 +203,55 @@ router.get('/articles/:id', requireReviewer, (req, res) => {
     });
   }
 
-  const existingReport = db.prepare('SELECT recommendation, suggested_type FROM reports WHERE assignment_id = ?').bind(assignment.id).get();
+  const existingReport = db.prepare('SELECT recommendation, suggested_type, score, report FROM reports WHERE assignment_id = ?').bind(assignment.id).get();
 
   res.render('reviewer/article', {
     article,
-    existingReport,
+    existingReport: splitReportForPrefill(existingReport),
+    submissionFiles: getSubmissionFiles(article),
     reviewer: { name: req.session.userName, area: '' },
     year: new Date().getFullYear()
   });
+});
+
+// Download do arquivo do artigo (restrito a quem tem atribuição de revisão)
+router.get('/articles/:id/download', requireReviewer, (req, res) => {
+  const article = db.prepare(`
+    SELECT a.id, a.pdf_path, a.file_original_name
+    FROM articles a
+    JOIN assignments ass ON ass.article_id = a.id
+    JOIN event_user_roles eur ON eur.event_id = a.event_id AND eur.user_id = ass.reviewer_id AND eur.role = 'reviewer'
+    WHERE a.id = ? AND ass.reviewer_id = ?
+  `).bind(req.params.id, req.session.userId).get();
+  const filePath = article && getSafeUploadPath(article.pdf_path);
+  if (!filePath) {
+    return res.status(404).render('error', { title: 'Arquivo não encontrado', message: 'O arquivo do artigo não está disponível.' });
+  }
+  res.download(filePath, article.file_original_name || 'artigo.pdf');
+});
+
+// Download de documento do pedido de subsídio do autor do artigo
+router.get('/articles/:id/subsidy-document/:documentType', requireReviewer, (req, res) => {
+  const config = SUBSIDY_DOCUMENT_TYPES[req.params.documentType];
+  if (!config) {
+    return res.status(404).render('error', { title: 'Documento não encontrado' });
+  }
+  const article = db.prepare(`
+    SELECT a.id, a.event_id, a.submitter_user_id, a.email_submission
+    FROM articles a
+    JOIN assignments ass ON ass.article_id = a.id
+    JOIN event_user_roles eur ON eur.event_id = a.event_id AND eur.user_id = ass.reviewer_id AND eur.role = 'reviewer'
+    WHERE a.id = ? AND ass.reviewer_id = ?
+  `).bind(req.params.id, req.session.userId).get();
+  if (!article) {
+    return res.status(404).render('error', { title: 'Documento não encontrado' });
+  }
+  const registration = getSubmitterSubsidyRegistration(article);
+  const filePath = registration && getSafeUploadPath(registration[config.pathField]);
+  if (!filePath) {
+    return res.status(404).render('error', { title: 'Documento não encontrado' });
+  }
+  res.download(filePath, registration[config.nameField] || 'documento.pdf');
 });
 
 // Submeter revisão
@@ -150,6 +261,10 @@ router.post('/articles/:id/review', requireReviewer, strictLimiter, (req, res, n
   const articleId = req.params.id;
   const { recommendation, review_notes, rejection_reason } = req.body;
   const suggestedType = String(req.body.suggested_type || '').trim() || null;
+  // Nota atribuída (opcional, 1–5 com decimais — já validada em reviewerForm);
+  // vazia/ausente grava NULL.
+  const scoreRaw = String(req.body.score ?? '').trim();
+  const score = scoreRaw === '' ? null : Number(scoreRaw);
   const reviewerId = req.session.userId;
   
   const assignment = db.prepare(`
@@ -192,12 +307,12 @@ router.post('/articles/:id/review', requireReviewer, strictLimiter, (req, res, n
     db.prepare(`
       UPDATE reports SET score=?, report=?, recommendation=?, suggested_type=?
       WHERE assignment_id = ?
-    `).bind(null, reportBody, normalizedRecommendation, suggestedType, assignment.id).run();
+    `).bind(score, reportBody, normalizedRecommendation, suggestedType, assignment.id).run();
   } else {
     db.prepare(`
       INSERT INTO reports (assignment_id, score, report, recommendation, suggested_type, created_at, updated_at)
-      VALUES (?, NULL, ?, ?, ?, datetime('now', '-3 hours'), datetime('now', '-3 hours'))
-    `).bind(assignment.id, reportBody, normalizedRecommendation, suggestedType).run();
+      VALUES (?, ?, ?, ?, ?, datetime('now', '-3 hours'), datetime('now', '-3 hours'))
+    `).bind(assignment.id, score, reportBody, normalizedRecommendation, suggestedType).run();
   }
   
   res.redirect('/reviewer');

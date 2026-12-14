@@ -74,9 +74,19 @@ router.get('/', requireAuth, (req, res) => {
     type: ['all', 'oral', 'poster'].includes(String(req.query.type || 'all').trim()) ? String(req.query.type || 'all').trim() : 'all',
     status: ['all', 'pending', 'in_review', 'approved', 'rejected'].includes(String(req.query.status || 'all').trim()) ? String(req.query.status || 'all').trim() : 'all',
     q: String(req.query.q || '').trim(),
-    sort: ['date_desc', 'date_asc', 'title_asc', 'title_desc', 'area_asc', 'area_desc'].includes(String(req.query.sort || 'date_desc').trim()) ? String(req.query.sort || 'date_desc').trim() : 'date_desc'
+    sort: ['date_desc', 'date_asc', 'title_asc', 'title_desc', 'area_asc', 'area_desc', 'rank_desc'].includes(String(req.query.sort || 'date_desc').trim()) ? String(req.query.sort || 'date_desc').trim() : 'date_desc'
   };
   const allArticles = getArticlesByEvent(eventId);
+  // Média aritmética das notas (reports.score, 1–5) por artigo — base do
+  // ranking "Ranquear"; artigos sem nota ficam fora do mapa (fim da lista).
+  const scoreByArticle = new Map(db.prepare(`
+    SELECT ass.article_id AS article_id, COUNT(rp.score) AS scored_count, AVG(rp.score) AS avg_score
+    FROM reports rp
+    JOIN assignments ass ON ass.id = rp.assignment_id
+    JOIN articles a ON a.id = ass.article_id
+    WHERE a.event_id = ? AND rp.score IS NOT NULL
+    GROUP BY ass.article_id
+  `).bind(eventId).all().map((row) => [Number(row.article_id), row]));
   const availableAreas = Array.from(new Set(
     allArticles
       .map((article) => String(article.area || '').trim())
@@ -89,13 +99,32 @@ router.get('/', requireAuth, (req, res) => {
     if (filters.status !== 'all' && article.status !== filters.status) return false;
     if (normalizedQuery && !String(article.title || '').toLowerCase().includes(normalizedQuery)) return false;
     return true;
-  }).map((article) => ({
-    ...article,
-    status_label: mapArticleStatusLabel(article.status)
-  }));
+  }).map((article) => {
+    const scoreStats = scoreByArticle.get(Number(article.id));
+    // A coluna STATUS da listagem mostra a decisão administrativa: "Pendente"
+    // até haver decisão (approved/rejected), independente do estado de fluxo
+    // (pending/in_review). A decisão em si é feita no select de AÇÕES, na
+    // Deliberação Final ou na decisão nos relatórios.
+    const decided = article.status === 'approved' || article.status === 'rejected';
+    return {
+      ...article,
+      status_label: mapArticleStatusLabel(article.status),
+      decision_label: article.status === 'approved' ? 'Aprovado' : article.status === 'rejected' ? 'Rejeitado' : 'Pendente',
+      decision_badge: article.status === 'approved' ? 'badge-approved' : article.status === 'rejected' ? 'badge-rejected' : 'badge-pending',
+      scored_count: scoreStats ? scoreStats.scored_count : 0,
+      avg_score: scoreStats ? scoreStats.avg_score : null
+    };
+  });
 
   articles.sort((left, right) => {
     switch (filters.sort) {
+      case 'rank_desc': {
+        const leftScored = Number(left.scored_count) > 0;
+        const rightScored = Number(right.scored_count) > 0;
+        if (leftScored !== rightScored) return leftScored ? -1 : 1;
+        if (leftScored && right.avg_score !== left.avg_score) return right.avg_score - left.avg_score;
+        return String(right.created_at || '').localeCompare(String(left.created_at || ''));
+      }
       case 'date_asc':
         return String(left.created_at || '').localeCompare(String(right.created_at || ''));
       case 'title_asc':
@@ -207,6 +236,7 @@ router.get('/:id', requireAuth, (req, res) => {
       ass.reviewed_at,
       rp.recommendation,
       rp.suggested_type,
+      rp.score,
       rp.report,
       rp.updated_at as report_updated_at
     FROM assignments ass
@@ -215,6 +245,17 @@ router.get('/:id', requireAuth, (req, res) => {
     WHERE ass.article_id = ?
     ORDER BY u.name COLLATE NOCASE
   `).bind(req.params.id).all();
+
+  // Nota do artigo = média aritmética das notas (reports.score, 1–5) dos
+  // pareceres dos revisores atribuídos; notas NULL (revisor não atribuiu nota)
+  // ficam de fora. Calculada sob demanda — nada é persistido.
+  const scoreStats = db.prepare(`
+    SELECT COUNT(rp.score) AS scored_count, AVG(rp.score) AS avg_score
+    FROM reports rp
+    JOIN assignments ass ON ass.id = rp.assignment_id
+    WHERE ass.article_id = ?
+      AND rp.score IS NOT NULL
+  `).bind(req.params.id).get();
 
   const assignedReviewerIds = new Set(assignedReviewers.map((reviewer) => reviewer.id));
   const articleArea = normalizeArea(article.area);
@@ -247,6 +288,7 @@ router.get('/:id', requireAuth, (req, res) => {
     article,
     assignedReviewers,
     availableReviewers,
+    scoreStats,
     title: article.title,
     success: req.query.success || null,
     error: req.query.error || null

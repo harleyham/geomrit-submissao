@@ -22,8 +22,9 @@
     .section { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
     .filters { display: flex; gap: 0.75rem; align-items: end; padding: 1rem 1.25rem; border-bottom: 1px solid var(--border); background:var(--surface-elevated); flex-wrap: wrap; }
     .filter-group label { display: block; margin-bottom: 0.4rem; color: var(--text-muted); font-size: 0.8rem; }
-    .filter-group select, .filter-group input { min-width: 220px; padding: 0.55rem 0.7rem; border-radius: 8px; border: 1px solid var(--border-strong); background:var(--surface-input); color: var(--text); font-size: 0.85rem; }
+    .filter-group select, .filter-group input { min-width: 220px; height: 2.4rem; padding: 0.55rem 0.7rem; border-radius: 8px; border: 1px solid var(--border-strong); background:var(--surface-input); color: var(--text); font-size: 0.85rem; }
     .filters-actions { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+    .filters-actions .btn { height: 2.4rem; padding: 0 0.9rem; font-size: 0.85rem; }
     table { width: 100%; border-collapse: collapse; }
     th { text-align: left; padding: 0.75rem 1.5rem; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-faint); background:var(--surface-elevated); }
     td { padding: 0.75rem 1.5rem; font-size: 0.875rem; color: var(--text); border-top: 1px solid var(--border-strong); }
@@ -37,6 +38,7 @@
     .badge-poster { background: rgba(56,189,248,0.15); color: #38bdf8; }
     .badge-area { background:var(--surface-selected); color: var(--link); }
     .badge-missing-area { background:var(--danger-subtle); color: #fda4af; border: 1px solid var(--danger-border); }
+    .badge-pending { background:var(--surface-hover); color: var(--text-muted); }
     .btn { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.3rem 0.7rem; border-radius: 8px; font-size: 0.75rem; font-weight: 500; cursor: pointer; border: none; transition: all 0.15s; text-decoration: none; }
     .btn-ghost { background: transparent; color: var(--text-muted); border: 1px solid var(--border-strong); }
     .btn-ghost:hover { background: var(--surface-hover); color: var(--text); }
@@ -133,10 +135,24 @@
             <option value="title_desc" <%= filters && filters.sort === 'title_desc' ? 'selected' : '' %>>Título Z-A</option>
             <option value="area_asc" <%= filters && filters.sort === 'area_asc' ? 'selected' : '' %>>Área A-Z</option>
             <option value="area_desc" <%= filters && filters.sort === 'area_desc' ? 'selected' : '' %>>Área Z-A</option>
+            <option value="rank_desc" <%= filters && filters.sort === 'rank_desc' ? 'selected' : '' %>>Nota — maior primeiro</option>
           </select>
         </div>
+        <%
+          const rankActive = !!(filters && filters.sort === 'rank_desc');
+          const rankQuery = new URLSearchParams();
+          rankQuery.set('eventId', event.id);
+          if (filters) {
+            if (filters.area && filters.area !== 'all') rankQuery.set('area', filters.area);
+            if (filters.type && filters.type !== 'all') rankQuery.set('type', filters.type);
+            if (filters.status && filters.status !== 'all') rankQuery.set('status', filters.status);
+            if (filters.q) rankQuery.set('q', filters.q);
+          }
+          rankQuery.set('sort', rankActive ? 'date_desc' : 'rank_desc');
+        %>
         <div class="filters-actions">
           <button type="submit" class="btn btn-primary btn-sm">Aplicar</button>
+          <a href="/admin/articles?<%= rankQuery.toString() %>" class="btn btn-sm <%= rankActive ? 'btn-primary' : 'btn-ghost' %>" title="<%= rankActive ? 'Ranking por Nota ativo — clique para voltar à ordenação por data' : 'Ordenar os artigos pela Nota Média (maior primeiro); artigos sem nota ficam no fim da lista' %>">Ranquear</a>
           <% if (filters && (filters.area !== 'all' || filters.type !== 'all' || filters.status !== 'all' || filters.q || filters.sort !== 'date_desc')) { %>
             <a href="/admin/articles?eventId=<%= event.id %>" class="btn btn-ghost btn-sm">Limpar filtros</a>
           <% } %>
@@ -144,7 +160,7 @@
       </form>
       <div class="table-scroll"><table>
         <thead>
-          <tr><th>Título</th><th>Área / Trilha</th><th>Tipo</th><th>Status</th><th>Data</th><th>Ações</th></tr>
+          <tr><th>Título</th><th>Área / Trilha</th><th>Tipo</th><th>Status</th><th>Nota Média</th><th>Data</th><th>Ações</th></tr>
         </thead>
         <tbody>
           <% articles.forEach(a => { %>
@@ -158,7 +174,14 @@
               <% } %>
             </td>
             <td><span class="badge badge-<%= a.type %>"><%= a.type === 'oral' ? 'Oral' : 'Poster' %></span></td>
-            <td><span class="badge badge-<%= a.status %>"><%= a.status_label %></span></td>
+            <td><span class="badge <%= a.decision_badge %>" title="<%= a.status === 'in_review' ? 'Em análise (revisores trabalhando) — sem decisão administrativa ainda' : '' %>"><%= a.decision_label %></span></td>
+            <td>
+              <% if (a.scored_count > 0) { %>
+                <strong><%= Number(a.avg_score).toFixed(2).replace('.', ',') %></strong><span style="color:var(--text-faint);font-size:0.75rem;">&nbsp;(<%= a.scored_count %>)</span>
+              <% } else { %>
+                <span style="color:var(--text-faint);">—</span>
+              <% } %>
+            </td>
             <td><%= new Date(a.created_at).toLocaleDateString('pt-BR') %></td>
             <td class="actions">
               <select class="status-select" data-persisted-status="<%= a.status %>" onchange="changeStatus(<%= a.id %>, this.value, this)" nonce="<%= cspNonce %>">
@@ -167,14 +190,14 @@
                 <option value="approved" <%= a.status === 'approved' ? 'selected' : '' %>>Aprovado</option>
                 <option value="rejected" <%= a.status === 'rejected' ? 'selected' : '' %>>Rejeitado</option>
               </select>
-              <a href="/admin/articles/<%= a.id %>/download?eventId=<%= event.id %>" class="btn btn-ghost btn-sm">📄</a>
+              <a href="/admin/articles/<%= a.id %>?eventId=<%= event.id %>" class="btn btn-ghost btn-sm" title="Ver pareceres dos revisores (detalhe do artigo)">📄</a>
               <button type="button" class="btn btn-danger btn-sm" data-delete-article data-article-id="<%= a.id %>" data-event-id="<%= event.id %>">✕</button>
             </td>
           </tr>
           <% }) %>
           <% if (!articles.length) { %>
           <tr>
-            <td colspan="6" style="color:var(--text-muted);">Nenhum artigo encontrado para o filtro selecionado.</td>
+            <td colspan="7" style="color:var(--text-muted);">Nenhum artigo encontrado para o filtro selecionado.</td>
           </tr>
           <% } %>
         </tbody>
