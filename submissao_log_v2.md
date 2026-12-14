@@ -22,6 +22,17 @@ Versão atual registrada: **V0.36**.
 
 > **Sobre a V0.2**: consolidando o estado funcional entregue (eventos, inscrições, artigos, presença, certificados, e-mails, avaliações etc.) e o **hardening de segurança** realizado em 24/08/2026 (bypass de CSRF, session fixation, `RequireSuperAdmin`, senhas legadas em hash, path traversal no upload, reset de senha forte e XSS por JSON cru). As correções pendentes de hardening permanecem documentadas em `plano.md` (Ciclo 6).
 
+## 2026-12-14 — E-mail de atribuição de artigo ao revisor
+
+- Pedido: quando um Artigo for atribuído a um Revisor, o sistema deve mandar um e-mail ao Revisor avisando da atribuição e de que a análise pode ser feita no Painel do Revisor (`/reviewer`).
+- `services/email.js`: nova `queueReviewerAssigned({ event, article, reviewer, assignmentId })` — tipo `reviewer_assigned`, template `reviewer-assigned`, identidade do evento (remetente, assinatura, logo), assunto "Você foi designado(a) para revisar um artigo — {evento}", payload (nome, evento, título do artigo, `reviewerUrl` = `APP_BASE_URL/reviewer`) e dedupe `reviewer-assigned:<assignment_id>` (a mesma atribuição não reenvia; reatribuir após remover gera novo aviso). Exportada.
+- `views/emails/reviewer-assigned.ejs`: novo template (saudação, artigo atribuído, orientação de registrar parecer/nota/observações e botão "Abrir Painel do Revisor"); a chave terminada em `Url` entra na seção "Links" do texto plano pelo mecanismo existente.
+- `routes/articles.js` (`POST /:id/assign`, action=assign): após inserir a atribuição e atualizar o status do artigo, enfileira o e-mail em `try/catch` (falha de e-mail não afeta a atribuição); o revisor precisa ter conta ativa (`is_public=1`), aprovada e com e-mail — caso contrário nada é enfileirado. Respeita master switch global e switch do evento (mensagem `suppressed` com envio desativado).
+- `views/partials/email-queue.ejs` e `email-suppressed.ejs`: label `reviewer_assigned: 'Atribuição de revisão'` nas listas do dashboard.
+- Docs: `submissao.md` (seção E-mails) e `README.md` (e-mails transacionais).
+- Verificação: `node --check` em `services/email.js` e `routes/articles.js`; compilação do template; teste empírico no banco de dev com limpeza posterior do outbox: revisor elegível do evento 3 — mensagem inserida com tipo/template/destinatário/assunto coerentes com os switches (global desligado no dev → `suppressed`), payload com artigo/evento/nome/link `/reviewer` e assinatura do evento; dedupe (2ª chamada com a mesma atribuição não insere); nova atribuição (outro `assignmentId`) insere; HTML renderizado cita artigo, evento e botão. 15/15 checks.
+- Status: **concluído (código + verificação técnica)**. Sem migração; efetivo após reinício do servidor (sem hot-reload).
+
 ## 2026-12-14 — STATUS da listagem de artigos reflete só a decisão administrativa; botão 📄 abre os pareceres
 
 - Relato: em `/admin/articles?eventId=` as colunas STATUS e AÇÕES exibiam "Aprovado" para um artigo cuja aprovação era apenas recomendação de um revisor; a listagem só deve exibir "Aprovado" quando houver aprovação administrativa.

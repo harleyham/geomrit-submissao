@@ -492,6 +492,31 @@ function queueActivityRequestDecision({ event, registration, decision, activity 
   });
 }
 
+// Atribuição de revisor a artigo: avisa o revisor de que um artigo lhe foi
+// atribuído e de que a análise é feita no Painel do Revisor (/reviewer).
+// Identidade do evento; master switch global e switch do evento respeitados
+// (com envio desativado a mensagem fica 'suppressed'). Deduplicação por
+// assignment — reatribuir após remover cria uma nova atribuição e um novo
+// aviso.
+function queueReviewerAssigned({ event, article, reviewer, assignmentId }) {
+  if (!event || !article || !reviewer || !reviewer.email) return null;
+  const identity = getEventIdentity(event);
+  return enqueueEmail({
+    eventId: event.id, userId: reviewer.id || null,
+    recipientEmail: reviewer.email, recipientName: reviewer.name,
+    messageType: 'reviewer_assigned', templateName: 'reviewer-assigned',
+    subject: `Você foi designado(a) para revisar um artigo — ${event.name}`,
+    identity, dedupeKey: `reviewer-assigned:${assignmentId}`,
+    payload: {
+      name: reviewer.name,
+      eventName: event.name,
+      articleTitle: article.title,
+      reviewerUrl: `${appBaseUrl()}/reviewer`,
+      platformName: identity.platformName
+    }
+  });
+}
+
 function createImportBatch({ batchType, eventId = null, importedBy = null, report }) {
   const batch = db.prepare(`INSERT INTO import_batches (batch_type,event_id,imported_by,created_at)
     VALUES (?,?,?,datetime('now','-3 hours'))`).run(batchType, eventId, importedBy);
@@ -874,7 +899,7 @@ module.exports = {
   getSystemEmailSettings, getPendingEmailCount, getPendingEmails, getSuppressedEmailCount, getSuppressedEmails, deleteSuppressedEmails, getGlobalIdentity, getEventIdentity,
   setSystemEmailEnabled, setEventEmailEnabled, canQueueEmail, enqueueEmail, enqueueDirectEmail, queueGroupDirectEmail, clearEmailQueue,
   queueAccountRequested, queueAccountVerification, resendAccountVerification, queueAccountApproved, queuePasswordReset, queueRecoveryEmailConfirmation, queueImportedAccount, queueImportedRegistration, queuePublicRegistrationSubmission,
-  queueRegistrationReviewDecision, queueParticipantActivitiesUpdated, queueActivityRequestDecision,
+  queueRegistrationReviewDecision, queueParticipantActivitiesUpdated, queueActivityRequestDecision, queueReviewerAssigned,
   createImportBatch, getImportBatchEmailSummary, authorizeImportBatch,
   queueCertificateIssued, queueVideoLinkNotifications, queueDueEventReminders, queueDueActivityReminders,
   createSetupToken, startEmailWorkers, stopEmailWorkers, isValidHttpUrl, appBaseUrl

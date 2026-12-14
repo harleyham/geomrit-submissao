@@ -6,6 +6,7 @@ const archiver = require('archiver');
 const { db, getArticlesByEvent, recordParticipantAudit } = require('../db');
 const { strictLimiter } = require('../security/rate-limits');
 const { validateAndHandle, validators: v } = require('../security/validation');
+const { queueReviewerAssigned } = require('../services/email');
 
 function parseAreaList(areaValue) {
   return String(areaValue || '')
@@ -435,9 +436,22 @@ router.post('/:id/assign', requireAuth, strictLimiter, (req, res, next) => {
     }
     const existing = db.prepare('SELECT id FROM assignments WHERE article_id = ? AND reviewer_id = ?').bind(req.params.id, reviewer_id).get();
     if (existing) return res.redirect('/admin/articles/' + req.params.id);
-    db.prepare("INSERT OR IGNORE INTO assignments (article_id, reviewer_id, status) VALUES (?, ?, 'pending')").bind(req.params.id, reviewer_id).run();
+    const assignmentId = db.prepare("INSERT OR IGNORE INTO assignments (article_id, reviewer_id, status) VALUES (?, ?, 'pending')").bind(req.params.id, reviewer_id).run().lastInsertRowid;
     if (!['approved', 'rejected'].includes(article.status)) {
       db.prepare("UPDATE articles SET status = 'in_review', updated_at = datetime('now', '-3 hours') WHERE id = ?").bind(req.params.id).run();
+    }
+    // Aviso ao revisor (identidade do evento; master switch global e switch do
+    // evento respeitados — com envio desativado a mensagem fica 'suppressed').
+    // Conta inativa, não aprovada ou sem e-mail não recebe.
+    try {
+      const fullArticle = db.prepare('SELECT id, title FROM articles WHERE id = ?').bind(req.params.id).get();
+      const reviewerUser = db.prepare('SELECT id, name, email, is_public, approval_status FROM users WHERE id = ?').bind(reviewer_id).get();
+      const eventRow = db.prepare('SELECT * FROM events WHERE id = ?').bind(article.event_id).get();
+      if (fullArticle && reviewerUser && reviewerUser.is_public === 1 && reviewerUser.approval_status === 'approved' && String(reviewerUser.email || '').trim()) {
+        queueReviewerAssigned({ event: eventRow, article: fullArticle, reviewer: reviewerUser, assignmentId });
+      }
+    } catch (emailError) {
+      console.error('Falha ao enfileirar e-mail de atribuição de revisão:', emailError.message);
     }
   } else if (action === 'unassign') {
     db.prepare('DELETE FROM assignments WHERE article_id = ? AND reviewer_id = ?').bind(req.params.id, reviewer_id).run();
