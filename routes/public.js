@@ -3006,10 +3006,38 @@ router.get('/author', requireNonAdminAuthorAccess, (req, res) => {
     rejected: submissions.filter((item) => item.status === 'rejected').length
   };
 
+  // Artigos atribuídos ao usuário como revisor do evento (mesmo critério do
+  // painel /reviewer: papel 'reviewer' em event_user_roles para o evento do
+  // artigo); o card na Área do Participante leva à análise em
+  // /reviewer/articles/:id. Atribuições recusadas (declined) ficam de fora.
+  const reviewAssignments = db.prepare(`
+    SELECT
+      a.id, a.title, a.contributor, a.area, a.type, a.status, a.date_submitted,
+      e.name as event_name,
+      ass.id as assignment_id,
+      ass.status as assignment_status,
+      ass.reviewed_at,
+      rp.id as report_id,
+      rp.recommendation
+    FROM assignments ass
+    JOIN articles a ON a.id = ass.article_id
+    JOIN events e ON e.id = a.event_id
+    JOIN event_user_roles eur ON eur.event_id = a.event_id AND eur.user_id = ass.reviewer_id AND eur.role = 'reviewer'
+    LEFT JOIN reports rp ON rp.assignment_id = ass.id
+    WHERE ass.reviewer_id = ?
+      AND ass.status != 'declined'
+    ORDER BY (rp.id IS NOT NULL), COALESCE(a.date_submitted, a.created_at) DESC, ass.created_at DESC
+    LIMIT 50
+  `).bind(req.session.userId).all().map((item) => ({
+    ...item,
+    pending_review: !item.report_id
+  }));
+
   res.render('public/author-dashboard', {
     title: 'Área do Participante',
     participations: participationsWithMeta,
     submissions,
+    reviewAssignments,
     stats,
     previewMode: false,
     previewUser: null,
