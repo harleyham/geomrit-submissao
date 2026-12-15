@@ -43,6 +43,8 @@
     .btn-ghost { background: transparent; color: var(--text-muted); border: 1px solid var(--border-strong); }
     .btn-ghost:hover { background: var(--surface-hover); color: var(--text); }
     .btn-primary { background: var(--primary); color:var(--on-primary); }
+    .btn-success { background: var(--success); color: var(--on-success); }
+    .btn-success:hover { background: var(--success-hover); }
     .btn-danger { background:var(--danger-subtle); color: var(--danger); border: 1px solid var(--danger-border); }
     .btn-sm { padding: 0.25rem 0.5rem; font-size: 0.7rem; }
     .session-pill { padding: 0.42rem 0.78rem; border: 1px solid var(--border-strong); border-radius: 999px; color: var(--text); font-size: 0.82rem; }
@@ -86,8 +88,9 @@
         <h1>Artigos - <%= event.name %></h1>
         <p>Mostrando <strong><%= filteredCount %></strong> de <strong><%= totalArticles %></strong> artigo(s).</p>
       </div>
-      <div class="actions">
+      <div class="actions" style="flex-direction:column;align-items:stretch;">
         <a href="/admin/articles/download-all?eventId=<%= event.id %>" class="btn btn-primary btn-sm">⇩ Baixar todos os PDFs</a>
+        <a href="/admin/articles/report-pdf?eventId=<%= event.id %>" class="btn btn-success btn-sm">⇩ Baixar relatório final de análise</a>
         <a href="/admin/events" class="btn btn-ghost btn-sm">← Voltar</a>
       </div>
     </div>
@@ -138,21 +141,8 @@
             <option value="rank_desc" <%= filters && filters.sort === 'rank_desc' ? 'selected' : '' %>>Nota — maior primeiro</option>
           </select>
         </div>
-        <%
-          const rankActive = !!(filters && filters.sort === 'rank_desc');
-          const rankQuery = new URLSearchParams();
-          rankQuery.set('eventId', event.id);
-          if (filters) {
-            if (filters.area && filters.area !== 'all') rankQuery.set('area', filters.area);
-            if (filters.type && filters.type !== 'all') rankQuery.set('type', filters.type);
-            if (filters.status && filters.status !== 'all') rankQuery.set('status', filters.status);
-            if (filters.q) rankQuery.set('q', filters.q);
-          }
-          rankQuery.set('sort', rankActive ? 'date_desc' : 'rank_desc');
-        %>
         <div class="filters-actions">
           <button type="submit" class="btn btn-primary btn-sm">Aplicar</button>
-          <a href="/admin/articles?<%= rankQuery.toString() %>" class="btn btn-sm <%= rankActive ? 'btn-primary' : 'btn-ghost' %>" title="<%= rankActive ? 'Ranking por Nota ativo — clique para voltar à ordenação por data' : 'Ordenar os artigos pela Nota Média (maior primeiro); artigos sem nota ficam no fim da lista' %>">Ranquear</a>
           <% if (filters && (filters.area !== 'all' || filters.type !== 'all' || filters.status !== 'all' || filters.q || filters.sort !== 'date_desc')) { %>
             <a href="/admin/articles?eventId=<%= event.id %>" class="btn btn-ghost btn-sm">Limpar filtros</a>
           <% } %>

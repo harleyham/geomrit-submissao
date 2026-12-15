@@ -22,6 +22,62 @@ Versão atual registrada: **V0.36**.
 
 > **Sobre a V0.2**: consolidando o estado funcional entregue (eventos, inscrições, artigos, presença, certificados, e-mails, avaliações etc.) e o **hardening de segurança** realizado em 24/08/2026 (bypass de CSRF, session fixation, `RequireSuperAdmin`, senhas legadas em hash, path traversal no upload, reset de senha forte e XSS por JSON cru). As correções pendentes de hardening permanecem documentadas em `plano.md` (Ciclo 6).
 
+## 2026-12-15 — Card "Decisões dos Relatórios por Artigo": formato de impressão dedicado
+
+- Pedido: ao selecionar o card "Decisões dos Relatórios por Artigo" (`/admin/reports?eventId=`) para impressão, o formato deve ser (a) Título, Tipo, Resultado (Aprovado ou Rejeitado), Nota Média e (b) para cada Revisor: Nome, Nota atribuída, Texto do parecer.
+- `db.js` (`getAssignmentsByEvent`): SELECT passa a incluir `rp.report` (texto do parecer) — helper usado só por `routes/reports.js`.
+- `routes/reports.js`: agregação por artigo ganha `scored_count`/`avg_score` (média das notas não nulas) e `reviewers` (nome, nota, texto do parecer dos pareceres enviados, ordem alfabética).
+- `views/admin/reports/list.ejs`: a tabela de tela do card ganha `no-print` (some na impressão/PDF) e um bloco `print-only` novo exibe, por artigo, um quadro com a linha (a) **Título / Tipo / Resultado / Nota Média** (Resultado = status administrativo: Aprovado/Rejeitado/Em análise/Pendente; nota com duas casas em vírgula ou travessão) e um bloco por revisor com **Nome / Nota atribuída / Texto do parecer** (`white-space: pre-wrap` preserva as quebras; artigos sem parecer trazem aviso). Classes `.adp-*` com `break-inside: avoid` por artigo. A tabela de tela permanece intacta (colunas originais + ações de deliberação).
+- Refinamento do mesmo dia (a pedido do usuário): no formato de impressão, os artigos são ordenados **alfabeticamente pelo título** (`localeCompare` pt-BR sobre uma cópia da lista); a ordem da tabela de tela (entrada das atribuições) é preservada.
+- Verificação: `node --check` em `routes/reports.js` e `db.js`; render do template com mock completo — tabela de tela preservada e marcada `no-print`, bloco print-only com Título/Tipo/Resultado/Nota Média (`4,56`), dois revisores (notas `4,50` e travessão, pareceres com quebra de linha), caso `in_review` ("Em análise", nota travessão, aviso de nenhum parecer) e ordem alfabética na impressão com ordem de entrada preservada na tela — 16/16 + 2/2 checks.
+- Docs: `submissao.md` (Deliberação final).
+- Status: **concluído (código + verificação técnica)**. Sem migração; efetivo após reinício do servidor (sem hot-reload).
+
+## 2026-12-15 — Relatório final: Nota Média sem a contagem de revisores no PDF
+
+- Pedido: na geração do PDF do Relatório Final de Análise dos Artigos, a coluna "Nota Média" impressa como "Valor(Número de Revisões)" (ex.: `4,56 (2)`) deve constar apenas a Nota Média.
+- `services/article-report.js`: `formatNota` passa a devolver somente a média com duas casas em vírgula (`4,56`), sem o sufixo `(n)`; o travessão para artigos sem nota permanece. A contagem de pareceres considerados continua existindo nos dados da rota e na coluna "Nota Média" da listagem administrativa (fora do escopo deste ajuste).
+- Verificação: `node --check`; geração real do PDF e inspeção do stream descomprimido — conteúdo contém `4,56` e não contém `(2)`.
+- Docs: `submissao.md` (seção Revisão).
+- Status: **concluído (código + verificação técnica)**. Sem migração; efetivo após reinício do servidor (sem hot-reload).
+
+## 2026-12-15 — Remoção do botão "Ranquear" (ordenação por Nota pelo "Ordenar por")
+
+- Pedido: como o combo-box "Ordenar por" já tem a opção "Nota — maior primeiro", retirar o botão "Ranquear" da listagem `/admin/articles?eventId=`.
+- `views/admin/articles/list.ejs`: botão e o bloco EJS que montava seu URL (`rankActive`/`rankQuery`) removidos; a opção **"Nota — maior primeiro"** (`rank_desc`) no select e o link condicional "Limpar filtros" (que já considera `sort !== 'date_desc'`) permanecem. Rotas inalteradas — `rank_desc` segue na whitelist de ordenação e no comparador `compareArticlesByRank` (mesmos critérios: médias decrescentes, empate e sem nota por último).
+- Verificação: compilação EJS e render nos dois estados — sem o texto "Ranquear", opção `rank_desc` selecionada quando ativa, "Limpar filtros" visível só com sort alternativo (5/5 checks).
+- Docs: `submissao.md` (seção Revisão) e `README.md`.
+- Status: **concluído (código + verificação técnica)**. Sem migração; efetivo após reinício do servidor (sem hot-reload).
+
+## 2026-12-14 — Relatório final: logo do evento, coluna "Decisão" e espaçamento dos revisores
+
+- Pedidos: (a) incluir o logo do evento centralizado como primeiro elemento do PDF; (b) nova coluna final indicando (APROVADO - REJEITADO); (c) aumentar o espaço entre os nomes dos revisores (estava pequeno para a inclusão posterior da assinatura digital).
+- `services/article-report.js`: logo do evento via `getEventLogoAbsPath(event)` como primeiro elemento, **no topo da página e centralizado** — dimensões lidas do arquivo pelo helper `getImageSize` (PNG via IHDR / JPEG via marcadores SOF, sem dependências), escala proporcional limitada a 160×80 (sem ampliar), `x` centralizado manualmente e cursor avançado abaixo do logo (`doc.y = 40 + h + 14`); `try/catch` e fallback para arquivo inexistente/corrompido (a primeira tentativa com `fit`/`align: 'center'` do pdfkit não centralizou e foi substituída por posicionamento explícito); coluna final **"Decisão"** (centralizada): `APROVADO`/`REJEITADO`/`PENDENTE` — tabela passa a #/Artigo/Nota Média/Decisão com a largura do título ajustada; espaçamento dos revisores ampliado de `moveDown(1.2)` para `moveDown(3)`, com guarda de quebra de página de 70pt por linha.
+- `routes/articles.js`: o SELECT do evento passa a incluir `logo_path`; as linhas do relatório incluem `decision` derivada de `articles.status` (`approved` → APROVADO, `rejected` → REJEITADO, demais → PENDENTE).
+- Refinamento do mesmo dia (a pedido do usuário): cabeçalhos das colunas "Artigo", "Nota Média" e "Decisão" **centralizados em relação às colunas** (`align: 'center'` nas colunas marcadas `center`; "#" permanece à esquerda) — antes os cabeçalhos eram desenhados à esquerda enquanto os dados dessas colunas são centralizados, desalinhando o cabeçalho do dado. Verificado pela matriz dos runs de texto no stream descomprimido: mesma linha, x=40 (#), 306.8 (Artigo), 605.3 (Nota Média), 725.6 (Decisão), dentro dos limites de cada coluna.
+- Verificação: `node --check`; geração real com logos PNG (1536×1024) e JPEG (1376×768) — matriz da imagem no stream descomprimido (`w 0 0 -h x y cm /In Do`) confirma topo (y-base = 40+h), centralização (x) e proporção mantida; sem logo e com `logo_path` inexistente seguem válidos (fallback sem imagem); inspeção do stream de conteúdo descomprimido confirma a coluna Decisão (APROVADO/REJEITADO/PENDENTE e cabeçalho) e a seção Revisores única com os nomes.
+- Docs: `submissao.md` (seção Revisão) e `README.md`.
+- Status: **concluído (código + verificação técnica)**. Sem migração; efetivo após reinício do servidor (sem hot-reload).
+
+## 2026-12-14 — Relatório final: revisores ao final do PDF, em linhas próprias (assinatura)
+
+- Pedido: os nomes dos revisores, em vez de ficarem em cada artigo do relatório, devem ficar no final do PDF, em linhas diferentes, para que possam assinar digitalmente.
+- `services/article-report.js`: `createArticleReportPdf(event, rows, reviewerNames)` — coluna "Revisores" removida da tabela (agora #/Artigo/Nota Média, com a largura do título ampliada); nova seção final **"Revisores"** com um nome por linha e espaçamento entre linhas (quebra de página quando não há espaço), em ordem alfabética.
+- `routes/articles.js`: coleta os nomes distintos do evento a partir das atribuições (`SELECT DISTINCT u.name`, ordem alfabética) e os passa ao serviço; o mapa de revisores por artigo foi removido.
+- Verificação: `node --check`; geração real do PDF e inspeção do stream de conteúdo descomprimido (strings hex WinAnsi): "Revisores" aparece exatamente 1× (seção final, sem coluna por artigo), nomes dos dois revisores presentes, títulos, nota formatada, cabeçalho, local e período presentes; PDFs sem revisores e com 40 revisores (quebra de página na seção final) também válidos.
+- Docs: `submissao.md` (seção Revisão) e `README.md`.
+- Status: **concluído (código + verificação técnica)**. Sem migração; efetivo após reinício do servidor (sem hot-reload).
+
+## 2026-12-14 — Relatório final de análise dos artigos (PDF)
+
+- Pedido: em `/admin/articles?eventId=`, abaixo do botão "Baixar todos os PDFs", criar um botão verde para baixar o PDF do relatório final de análise dos artigos, contendo (a) nome do evento, local e período de realização, (b) listagem dos artigos ordenados pela Nota Média e (c) nomes dos revisores.
+- `services/article-report.js` (novo): `createArticleReportPdf(event, rows)` — A4 paisagem (pdfkit) com cabeçalho centralizado ("Relatório Final de Análise dos Artigos", nome do evento, local, período `dd/mm/yyyy a dd/mm/yyyy` com fallbacks "a partir de"/"até"/"A definir") e linha de ordenação/exportação; tabela #/Artigo/Nota Média/Revisores com altura de linha variável (`heightOfString`), cabeçalho repetido a cada página e travessões para artigo/revisores ausentes; `formatNota` (`4,56 (2)`) e `eventPeriod` exportados para teste.
+- `routes/articles.js`: rota `GET /report-pdf` (registrada antes de `/:id`; `requireAuth` + `adminEventAllowed`) monta as linhas a partir de `getArticlesByEvent` + mapa de médias + revisores por artigo (ordem alfabética) e ordena com `compareArticlesByRank` (helper extraído, reutilizado pelo `rank_desc` da listagem); responde `Content-Disposition: attachment` com nome `relatorio-analise-artigos-evento-<id>-<data>.pdf`. A rota da listagem passou a usar os helpers `getArticleScoreStats`/`compareArticlesByRank`.
+- `views/admin/articles/list.ejs`: coluna de ações com três botões empilhados (PDFs, relatório **verde** — novo `.btn-success` com `--success`/`--on-success`/`--success-hover` — e "Voltar").
+- Docs: `submissao.md` (seção Revisão) e `README.md` (funcionalidade de Revisão).
+- Verificação: `node --check`; geração real do PDF em arquivo temporário (magic `%PDF-` válido, tamanho não trivial, inclusive para evento sem artigos); formatação de nota e período; render da listagem com botão verde, href `report-pdf?eventId=`, layout em coluna e CSS presente (13/13 checks).
+- Status: **concluído (código + verificação técnica)**. Sem migração; efetivo após reinício do servidor (sem hot-reload).
+
 ## 2026-12-14 — E-mail de atribuição de artigo ao revisor
 
 - Pedido: quando um Artigo for atribuído a um Revisor, o sistema deve mandar um e-mail ao Revisor avisando da atribuição e de que a análise pode ser feita no Painel do Revisor (`/reviewer`).

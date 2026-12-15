@@ -7,6 +7,7 @@ const { db, getArticlesByEvent, recordParticipantAudit } = require('../db');
 const { strictLimiter } = require('../security/rate-limits');
 const { validateAndHandle, validators: v } = require('../security/validation');
 const { queueReviewerAssigned } = require('../services/email');
+const { createArticleReportPdf } = require('../services/article-report');
 
 function parseAreaList(areaValue) {
   return String(areaValue || '')
@@ -21,6 +22,30 @@ function normalizeArea(value) {
     .replace(/[\u0300-\u036f]/g, '')
     .trim()
     .toLowerCase();
+}
+
+// Média aritmética das notas (reports.score, 1–5) por artigo do evento —
+// base do ranking "Ranquear", da coluna "Nota Média" e do relatório final.
+// Artigos sem nota não entram no mapa (ficam no fim da ordenação).
+function getArticleScoreStats(eventId) {
+  return new Map(db.prepare(`
+    SELECT ass.article_id AS article_id, COUNT(rp.score) AS scored_count, AVG(rp.score) AS avg_score
+    FROM reports rp
+    JOIN assignments ass ON ass.id = rp.assignment_id
+    JOIN articles a ON a.id = ass.article_id
+    WHERE a.event_id = ? AND rp.score IS NOT NULL
+    GROUP BY ass.article_id
+  `).bind(eventId).all().map((row) => [Number(row.article_id), row]));
+}
+
+// Ordenação por Nota Média: com nota primeiro em média decrescente; empate e
+// artigos sem nota desempatados pela data mais recente.
+function compareArticlesByRank(left, right) {
+  const leftScored = Number(left.scored_count) > 0;
+  const rightScored = Number(right.scored_count) > 0;
+  if (leftScored !== rightScored) return leftScored ? -1 : 1;
+  if (leftScored && right.avg_score !== left.avg_score) return right.avg_score - left.avg_score;
+  return String(right.created_at || '').localeCompare(String(left.created_at || ''));
 }
 
 function mapArticleStatusLabel(status) {
@@ -78,16 +103,7 @@ router.get('/', requireAuth, (req, res) => {
     sort: ['date_desc', 'date_asc', 'title_asc', 'title_desc', 'area_asc', 'area_desc', 'rank_desc'].includes(String(req.query.sort || 'date_desc').trim()) ? String(req.query.sort || 'date_desc').trim() : 'date_desc'
   };
   const allArticles = getArticlesByEvent(eventId);
-  // Média aritmética das notas (reports.score, 1–5) por artigo — base do
-  // ranking "Ranquear"; artigos sem nota ficam fora do mapa (fim da lista).
-  const scoreByArticle = new Map(db.prepare(`
-    SELECT ass.article_id AS article_id, COUNT(rp.score) AS scored_count, AVG(rp.score) AS avg_score
-    FROM reports rp
-    JOIN assignments ass ON ass.id = rp.assignment_id
-    JOIN articles a ON a.id = ass.article_id
-    WHERE a.event_id = ? AND rp.score IS NOT NULL
-    GROUP BY ass.article_id
-  `).bind(eventId).all().map((row) => [Number(row.article_id), row]));
+  const scoreByArticle = getArticleScoreStats(eventId);
   const availableAreas = Array.from(new Set(
     allArticles
       .map((article) => String(article.area || '').trim())
@@ -119,13 +135,8 @@ router.get('/', requireAuth, (req, res) => {
 
   articles.sort((left, right) => {
     switch (filters.sort) {
-      case 'rank_desc': {
-        const leftScored = Number(left.scored_count) > 0;
-        const rightScored = Number(right.scored_count) > 0;
-        if (leftScored !== rightScored) return leftScored ? -1 : 1;
-        if (leftScored && right.avg_score !== left.avg_score) return right.avg_score - left.avg_score;
-        return String(right.created_at || '').localeCompare(String(left.created_at || ''));
-      }
+      case 'rank_desc':
+        return compareArticlesByRank(left, right);
       case 'date_asc':
         return String(left.created_at || '').localeCompare(String(right.created_at || ''));
       case 'title_asc':
@@ -212,6 +223,50 @@ router.get('/download-all', requireAuth, (req, res, next) => {
   });
 
   archive.finalize();
+});
+
+// Relatório final de análise dos artigos (PDF): evento (nome, local, período),
+// listagem ordenada pela Nota Média (sem nota ao final) e revisores de cada
+// artigo. Mesmos critérios de média/ordenação da listagem e do "Ranquear".
+router.get('/report-pdf', requireAuth, (req, res) => {
+  const eventId = parseInt(req.query.eventId, 10);
+  if (!eventId) return res.redirect('/admin/events');
+  if (!adminEventAllowed(req, eventId)) return staffDeny(res);
+  const event = db.prepare('SELECT id, name, location, date_start, date_end, logo_path FROM events WHERE id = ?').bind(eventId).get();
+  if (!event) return res.status(404).render('error', { title: 'Evento não encontrado' });
+
+  const scoreByArticle = getArticleScoreStats(eventId);
+  // Revisores do evento (nomes distintos, ordem alfabética) — listados ao
+  // final do relatório, um por linha, para assinatura digital.
+  const reviewerNames = db.prepare(`
+    SELECT DISTINCT u.name AS reviewer_name
+    FROM assignments ass
+    JOIN users u ON u.id = ass.reviewer_id
+    JOIN articles a ON a.id = ass.article_id
+    WHERE a.event_id = ?
+    ORDER BY u.name COLLATE NOCASE
+  `).all(eventId).map((row) => row.reviewer_name);
+
+  const rows = getArticlesByEvent(eventId).map((article) => {
+    const stats = scoreByArticle.get(Number(article.id));
+    return {
+      title: article.title,
+      scored_count: stats ? stats.scored_count : 0,
+      avg_score: stats ? stats.avg_score : null,
+      created_at: article.created_at,
+      decision: article.status === 'approved' ? 'APROVADO' : article.status === 'rejected' ? 'REJEITADO' : 'PENDENTE'
+    };
+  }).sort(compareArticlesByRank);
+
+  const stamp = new Date().toISOString().slice(0, 10);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="relatorio-analise-artigos-evento-${eventId}-${stamp}.pdf"`);
+  const doc = createArticleReportPdf(event, rows, reviewerNames);
+  doc.on('error', (err) => {
+    console.error('articles report pdf error:', err && err.message);
+  });
+  doc.pipe(res);
+  doc.end();
 });
 
 // Detalhe do artigo

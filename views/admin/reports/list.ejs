@@ -59,6 +59,13 @@
     .empty-state p { margin-bottom: 1rem; }
     footer { text-align: center; padding: 2rem; color: var(--text-faint); font-size: 0.75rem; }
     .print-only { display: none; }
+    /* Formato de impressão do card "Decisões dos Relatórios por Artigo":
+       por artigo (Título/Tipo/Resultado/Nota Média) e por revisor
+       (Nome/Nota atribuída/Texto do parecer). */
+    .adp-block { border: 1px solid #d1d5db; border-radius: 6px; padding: 0.6rem 0.8rem; margin-bottom: 0.9rem; break-inside: avoid; page-break-inside: avoid; }
+    .adp-head { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; font-size: 0.85rem; color: #111827; }
+    .adp-reviewer { margin-top: 0.6rem; padding-top: 0.5rem; border-top: 1px dashed #d1d5db; font-size: 0.85rem; color: #374151; }
+    .adp-report { margin-top: 0.25rem; white-space: pre-wrap; }
     .report-selection { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--text-muted); font-size: 0.78rem; font-weight: 500; white-space: nowrap; }
     .report-selection input { accent-color: var(--primary); }
     .activity-head { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 0.5rem; }
@@ -629,7 +636,7 @@
         <h2>Decisões dos Relatórios por Artigo</h2>
         <label class="report-selection no-print"><input type="checkbox" data-report-toggle="article-decisions" checked> Incluir no PDF</label>
       </div>
-      <div class="section-body">
+      <div class="section-body no-print">
         <div class="table-scroll"><table>
           <thead>
             <tr>
@@ -685,6 +692,35 @@
             <% }) %>
           </tbody>
         </table></div>
+      </div>
+      <% /* Formato de impressão: por artigo (Título, Tipo, Resultado, Nota Média)
+            e, para cada revisor, Nome, Nota atribuída e Texto do parecer.
+            Artigos em ordem alfabética pelo título. */ %>
+      <div class="print-only">
+        <% articleDecisions
+             .slice()
+             .sort((a, b) => String(a.article.title || '').localeCompare(String(b.article.title || ''), 'pt-BR'))
+             .forEach(dec => { %>
+          <div class="adp-block">
+            <div class="adp-head">
+              <span><strong>Título:</strong> <%= dec.article.title %></span>
+              <span><strong>Tipo:</strong> <%= dec.article.type === 'poster' ? 'Pôster' : 'Oral' %></span>
+              <span><strong>Resultado:</strong> <%= ({ approved: 'Aprovado', rejected: 'Rejeitado', in_review: 'Em análise' }[dec.article.status] || 'Pendente') %></span>
+              <span><strong>Nota Média:</strong> <%= dec.avg_score != null ? dec.avg_score.toFixed(2).replace('.', ',') : '—' %></span>
+            </div>
+            <% if (dec.reviewers.length > 0) { %>
+              <% dec.reviewers.forEach(rev => { %>
+                <div class="adp-reviewer">
+                  <div><strong>Revisor:</strong> <%= rev.name %></div>
+                  <div><strong>Nota atribuída:</strong> <%= rev.score != null ? rev.score.toFixed(2).replace('.', ',') : '—' %></div>
+                  <div class="adp-report"><strong>Parecer:</strong> <%= rev.report || '—' %></div>
+                </div>
+              <% }) %>
+            <% } else { %>
+              <div class="adp-reviewer"><em>Nenhum parecer enviado para este artigo.</em></div>
+            <% } %>
+          </div>
+        <% }) %>
       </div>
     </div>
     <% } %>

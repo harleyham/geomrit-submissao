@@ -107,7 +107,7 @@ module.exports = {
         a.id as article_id, a.title, a.authors, a.type, a.status,
         ass.id as assignment_id, ass.status as assignment_status,
         u.id as reviewer_id, u.name as reviewer_name,
-        rp.id as report_id, rp.score, rp.recommendation
+        rp.id as report_id, rp.score, rp.recommendation, rp.report
       FROM articles a
       LEFT JOIN assignments ass ON ass.article_id = a.id
       LEFT JOIN users u ON u.id = ass.reviewer_id

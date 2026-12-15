@@ -256,15 +256,35 @@ router.get('/', requireAuth, (req, res) => {
         approvals: 0,
         rejections: 0,
         revisions: 0,
-        total_reports: 0
+        total_reports: 0,
+        scored_count: 0,
+        score_sum: 0,
+        reviewers: []
       };
     }
     if (a.report_id) {
-      articleDecisions[a.article_id].total_reports++;
-      if (a.recommendation === 'approved') articleDecisions[a.article_id].approvals++;
-      else if (a.recommendation === 'rejected') articleDecisions[a.article_id].rejections++;
-      else if (a.recommendation === 'revision_requested') articleDecisions[a.article_id].revisions++;
+      const dec = articleDecisions[a.article_id];
+      dec.total_reports++;
+      if (a.recommendation === 'approved') dec.approvals++;
+      else if (a.recommendation === 'rejected') dec.rejections++;
+      else if (a.recommendation === 'revision_requested') dec.revisions++;
+      // Nota Média e blocos por revisor do formato de impressão
+      // (Título/Tipo/Resultado/Nota Média + Nome/Nota/parecer de cada revisor)
+      if (a.score != null) {
+        dec.scored_count++;
+        dec.score_sum += Number(a.score);
+      }
+      dec.reviewers.push({
+        name: a.reviewer_name,
+        score: a.score != null ? Number(a.score) : null,
+        report: a.report || ''
+      });
     }
+  });
+  Object.values(articleDecisions).forEach((dec) => {
+    dec.avg_score = dec.scored_count > 0 ? dec.score_sum / dec.scored_count : null;
+    delete dec.score_sum;
+    dec.reviewers.sort((left, right) => String(left.name || '').localeCompare(String(right.name || ''), 'pt-BR'));
   });
   
   // Determinar decisão final
